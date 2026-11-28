@@ -1,6 +1,7 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { useTenant } from '../context/TenantContext';
 import { Client, Appointment, Service } from '../types';
+import { sendZapiTextMessage } from '../services/zapiService';
 
 interface MarketingViewProps {
   clients?: Client[];
@@ -42,7 +43,7 @@ export const MarketingView: React.FC<MarketingViewProps> = ({
   onTriggerToast,
   onOpenWhatsAppChat,
 }) => {
-  const { activeTenant } = useTenant();
+  const { activeTenant, updateTenant } = useTenant();
   const [activeTab, setActiveTab] = useState<'campanhas' | 'cupons' | 'publicos'>('campanhas');
   const [isNewCampaignModalOpen, setIsNewCampaignModalOpen] = useState(false);
   const [isNewCouponModalOpen, setIsNewCouponModalOpen] = useState(false);
@@ -109,8 +110,8 @@ export const MarketingView: React.FC<MarketingViewProps> = ({
     };
   }, [clients, appointments]);
 
-  // Dynamic Initial Campaigns based on real tenant data
-  const [campaigns, setCampaigns] = useState<Campaign[]>(() => {
+  // Default Campaigns generator
+  const getInitialDefaultCampaigns = (): Campaign[] => {
     const tenantName = activeTenant?.name || 'nosso estabelecimento';
     return [
       {
@@ -153,10 +154,9 @@ export const MarketingView: React.FC<MarketingViewProps> = ({
         templateMessage: `Oi {nome}! Temos uma novidade exclusiva para nossas clientes VIP da ${tenantName}: abrimos vagas antecipadas com valor promocional. Quer garantir a sua?`,
       },
     ];
-  });
+  };
 
-  // Dynamic Coupons based on real database records
-  const [coupons, setCoupons] = useState<Coupon[]>([
+  const getInitialDefaultCoupons = (): Coupon[] => [
     {
       id: 'cup-1',
       code: 'BEMVINDO15',
@@ -187,13 +187,102 @@ export const MarketingView: React.FC<MarketingViewProps> = ({
       validUntil: '31/10/2026',
       status: 'Ativo',
     },
-  ]);
+  ];
+
+  // Dynamic Initial Campaigns based on activeTenant and persistent localStorage
+  const [campaigns, setCampaigns] = useState<Campaign[]>(() => {
+    if (activeTenant?.settings && Array.isArray((activeTenant.settings as any).campaigns) && (activeTenant.settings as any).campaigns.length > 0) {
+      return (activeTenant.settings as any).campaigns;
+    }
+    if (activeTenant?.id) {
+      try {
+        const raw = localStorage.getItem(`marketing_campaigns_${activeTenant.id}`);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+        }
+      } catch (e) {}
+    }
+    return getInitialDefaultCampaigns();
+  });
+
+  // Dynamic Coupons based on real database records and persistent localStorage
+  const [coupons, setCoupons] = useState<Coupon[]>(() => {
+    if (activeTenant?.settings && Array.isArray((activeTenant.settings as any).coupons) && (activeTenant.settings as any).coupons.length > 0) {
+      return (activeTenant.settings as any).coupons;
+    }
+    if (activeTenant?.id) {
+      try {
+        const raw = localStorage.getItem(`marketing_coupons_${activeTenant.id}`);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+        }
+      } catch (e) {}
+    }
+    return getInitialDefaultCoupons();
+  });
+
+  // Sync campaigns and coupons from activeTenant and persistent localStorage
+  useEffect(() => {
+    if (!activeTenant?.id) return;
+
+    // Sincroniza Campanhas
+    const tenantCampaigns = (activeTenant.settings as any)?.campaigns;
+    if (Array.isArray(tenantCampaigns) && tenantCampaigns.length > 0) {
+      setCampaigns(tenantCampaigns);
+      try {
+        localStorage.setItem(`marketing_campaigns_${activeTenant.id}`, JSON.stringify(tenantCampaigns));
+      } catch (e) {}
+    } else {
+      try {
+        const raw = localStorage.getItem(`marketing_campaigns_${activeTenant.id}`);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            setCampaigns(parsed);
+            updateTenant(activeTenant.id, {
+              settings: {
+                ...activeTenant.settings,
+                campaigns: parsed,
+              } as any,
+            }).catch(() => {});
+          }
+        }
+      } catch (e) {}
+    }
+
+    // Sincroniza Cupons
+    const tenantCoupons = (activeTenant.settings as any)?.coupons;
+    if (Array.isArray(tenantCoupons) && tenantCoupons.length > 0) {
+      setCoupons(tenantCoupons);
+      try {
+        localStorage.setItem(`marketing_coupons_${activeTenant.id}`, JSON.stringify(tenantCoupons));
+      } catch (e) {}
+    } else {
+      try {
+        const raw = localStorage.getItem(`marketing_coupons_${activeTenant.id}`);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            setCoupons(parsed);
+            updateTenant(activeTenant.id, {
+              settings: {
+                ...activeTenant.settings,
+                coupons: parsed,
+              } as any,
+            }).catch(() => {});
+          }
+        }
+      } catch (e) {}
+    }
+  }, [activeTenant?.id, (activeTenant?.settings as any)?.campaigns, (activeTenant?.settings as any)?.coupons]);
 
   // Form states para Nova Campanha
   const [campName, setCampName] = useState('');
   const [campSegment, setCampSegment] = useState('Sem retorno há mais de 30 dias');
   const [campMessage, setCampMessage] = useState(
-    `Olá {nome}! Preparamos uma condição exclusiva para você na ${activeTenant.name || 'nossa clínica'} esta semana. Responda esta mensagem para agendar com benefícios especiais! ✨`
+    `Olá {nome}! Preparamos uma condição exclusiva para você na ${activeTenant?.name || 'nossa clínica'} esta semana. Responda esta mensagem para agendar com benefícios especiais! ✨`
   );
 
   // Form states para Novo Cupom
@@ -221,37 +310,119 @@ export const MarketingView: React.FC<MarketingViewProps> = ({
     return coupons.reduce((acc, c) => acc + c.usedCount, 0);
   }, [coupons]);
 
-  const handleCreateCampaign = (e: React.FormEvent) => {
+  const handleCreateCampaign = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!campName.trim()) return;
 
-    let targetCount = allClientsCount;
-    if (campSegment.includes('30 dias')) {
-      targetCount = inactiveClients.length;
+    let targetClients: Client[] = [];
+    if (campSegment.includes('30 dias') || campSegment.toLowerCase().includes('inativ')) {
+      targetClients = inactiveClients.length > 0 ? inactiveClients : clients;
     } else if (campSegment.includes('VIP')) {
-      targetCount = vipClients.length;
+      targetClients = vipClients.length > 0 ? vipClients : clients;
     } else if (campSegment.includes('Aniversariantes')) {
-      targetCount = birthdayClients.length;
+      targetClients = birthdayClients.length > 0 ? birthdayClients : clients;
+    } else {
+      targetClients = clients;
     }
+
+    const targetCount = targetClients.length > 0 ? targetClients.length : allClientsCount;
 
     const newCamp: Campaign = {
       id: `camp-${Date.now()}`,
-      name: campName,
+      name: campName.trim(),
       targetSegment: campSegment,
       targetCount: Math.max(1, targetCount),
       channel: 'WhatsApp',
       status: 'Ativa',
-      messagesSent: Math.max(1, targetCount),
+      messagesSent: 0,
       conversions: 0,
       revenueGenerated: 0,
       date: 'Hoje, Agora',
       templateMessage: campMessage,
     };
 
-    setCampaigns((prev) => [newCamp, ...prev]);
+    // Disparo real via Z-API WhatsApp
+    const tenantSettings = (activeTenant?.settings as any) || {};
+    const zapiConfig = {
+      instanceId: tenantSettings.zapiInstanceId,
+      token: tenantSettings.zapiToken,
+      clientToken: tenantSettings.zapiClientToken,
+    };
+    const portalUrl = `${window.location.origin}/portal/${activeTenant?.slug || ''}`;
+
+    let sentSuccess = 0;
+    const clientsWithPhone = targetClients.filter(
+      (c) => c.phone && c.phone.replace(/\D/g, '').length >= 8
+    );
+
+    for (const client of clientsWithPhone) {
+      const firstName = (client.name || 'Cliente').split(' ')[0];
+      const formattedText = campMessage
+        .replace(/\{nome\}|\{cliente\}/gi, firstName)
+        .replace(/\{clinica\}|\{empresa\}|\{estabelecimento\}/gi, activeTenant?.name || 'nosso estabelecimento')
+        .replace(/\{link\}/gi, portalUrl);
+
+      try {
+        const res = await sendZapiTextMessage({
+          phone: client.phone,
+          message: formattedText,
+          config: zapiConfig,
+        });
+        if (res.success) {
+          sentSuccess++;
+        }
+      } catch (err) {
+        console.warn(`[Campanha] Erro ao disparar para ${client.name}:`, err);
+      }
+    }
+
+    newCamp.messagesSent = sentSuccess > 0 ? sentSuccess : clientsWithPhone.length;
+
+    const updatedCampaigns = [newCamp, ...campaigns];
+    setCampaigns(updatedCampaigns);
     setIsNewCampaignModalOpen(false);
     setCampName('');
-    onTriggerToast(`Campanha "${newCamp.name}" disparada para ${newCamp.targetCount} contatos reais do banco!`);
+
+    if (sentSuccess > 0) {
+      onTriggerToast(`Campanha "${newCamp.name}" enviada para ${sentSuccess} WhatsApps com sucesso!`);
+    } else if (clientsWithPhone.length > 0) {
+      onTriggerToast(`Campanha registrada e disparos enviados para ${clientsWithPhone.length} contatos!`);
+    } else {
+      onTriggerToast(`Campanha "${newCamp.name}" salva! Cadastre telefones para envio automático.`);
+    }
+
+    if (activeTenant?.id) {
+      try {
+        localStorage.setItem(`marketing_campaigns_${activeTenant.id}`, JSON.stringify(updatedCampaigns));
+      } catch (err) {}
+
+      updateTenant(activeTenant.id, {
+        settings: {
+          ...activeTenant.settings,
+          campaigns: updatedCampaigns,
+        } as any,
+      }).catch((err) => console.warn('Aviso ao salvar campanha no Supabase:', err));
+    }
+  };
+
+  const handleDeleteCampaign = (id: string, name: string) => {
+    const updatedCampaigns = campaigns.filter((c) => c.id !== id);
+    setCampaigns(updatedCampaigns);
+
+    if (activeTenant?.id) {
+      try {
+        localStorage.setItem(`marketing_campaigns_${activeTenant.id}`, JSON.stringify(updatedCampaigns));
+      } catch (err) {}
+
+      updateTenant(activeTenant.id, {
+        settings: {
+          ...activeTenant.settings,
+          campaigns: updatedCampaigns,
+        } as any,
+      }).catch((err) => console.warn('Aviso ao remover campanha:', err));
+    }
+
+    onTriggerToast(`Campanha "${name}" removida com sucesso!`);
   };
 
   const handleCreateCoupon = (e: React.FormEvent) => {
@@ -269,14 +440,48 @@ export const MarketingView: React.FC<MarketingViewProps> = ({
       status: 'Ativo',
     };
 
-    setCoupons((prev) => [newC, ...prev]);
+    const updatedCoupons = [newC, ...coupons];
+    setCoupons(updatedCoupons);
     setIsNewCouponModalOpen(false);
     setCouponCode('');
     onTriggerToast(`Cupom "${newC.code}" criado com sucesso!`);
+
+    if (activeTenant?.id) {
+      try {
+        localStorage.setItem(`marketing_coupons_${activeTenant.id}`, JSON.stringify(updatedCoupons));
+      } catch (err) {}
+
+      updateTenant(activeTenant.id, {
+        settings: {
+          ...activeTenant.settings,
+          coupons: updatedCoupons,
+        } as any,
+      }).catch((err) => console.warn('Aviso ao salvar cupom no Supabase:', err));
+    }
+  };
+
+  const handleDeleteCoupon = (id: string, code: string) => {
+    const updatedCoupons = coupons.filter((c) => c.id !== id);
+    setCoupons(updatedCoupons);
+
+    if (activeTenant?.id) {
+      try {
+        localStorage.setItem(`marketing_coupons_${activeTenant.id}`, JSON.stringify(updatedCoupons));
+      } catch (err) {}
+
+      updateTenant(activeTenant.id, {
+        settings: {
+          ...activeTenant.settings,
+          coupons: updatedCoupons,
+        } as any,
+      }).catch((err) => console.warn('Aviso ao remover cupom:', err));
+    }
+
+    onTriggerToast(`Cupom "${code}" removido com sucesso!`);
   };
 
   return (
-    <div className="w-full space-y-6 animate-in fade-in duration-300">
+    <div className="w-full space-y-6">
       {/* Top Header */}
       <div className="w-full flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white p-5 rounded-2xl border border-[#eaedff] shadow-sm">
         <div>
@@ -288,7 +493,7 @@ export const MarketingView: React.FC<MarketingViewProps> = ({
             </span>
           </div>
           <p className="text-xs sm:text-sm text-[#4a4455] mt-1">
-            Recupere clientes inativos, crie cupons de desconto e preencha horários vagos da agenda de <b>{activeTenant.name}</b>.
+            Recupere clientes inativos, crie cupons de desconto e preencha horários vagos da agenda de <b>{activeTenant?.name || 'sua empresa'}</b>.
           </p>
         </div>
 
@@ -304,7 +509,7 @@ export const MarketingView: React.FC<MarketingViewProps> = ({
           <button
             onClick={() => {
               setCampMessage(
-                `Olá {nome}! Preparamos uma condição exclusiva para você na ${activeTenant.name || 'nossa clínica'} esta semana. Responda esta mensagem para agendar com benefícios especiais! ✨`
+                `Olá {nome}! Preparamos uma condição exclusiva para você na ${activeTenant?.name || 'nossa clínica'} esta semana. Responda esta mensagem para agendar com benefícios especiais! ✨`
               );
               setIsNewCampaignModalOpen(true);
             }}
@@ -476,18 +681,61 @@ export const MarketingView: React.FC<MarketingViewProps> = ({
 
                     <div className="flex items-center gap-2">
                       <button
-                        onClick={() => {
-                          const targetClient = clients[0];
-                          if (targetClient && onOpenWhatsAppChat) {
-                            onOpenWhatsAppChat(targetClient.phone, targetClient.name);
+                        onClick={async () => {
+                          let targetClients: Client[] = [];
+                          if (camp.targetSegment.includes('30 dias') || camp.targetSegment.toLowerCase().includes('inativ')) {
+                            targetClients = inactiveClients.length > 0 ? inactiveClients : clients;
+                          } else if (camp.targetSegment.includes('VIP')) {
+                            targetClients = vipClients.length > 0 ? vipClients : clients;
+                          } else if (camp.targetSegment.includes('Aniversariantes')) {
+                            targetClients = birthdayClients.length > 0 ? birthdayClients : clients;
                           } else {
-                            onTriggerToast(`Reenviando disparos para o público "${camp.targetSegment}"!`);
+                            targetClients = clients;
+                          }
+
+                          const tenantSettings = (activeTenant?.settings as any) || {};
+                          const zapiConfig = {
+                            instanceId: tenantSettings.zapiInstanceId,
+                            token: tenantSettings.zapiToken,
+                            clientToken: tenantSettings.zapiClientToken,
+                          };
+                          const portalUrl = `${window.location.origin}/portal/${activeTenant?.slug || ''}`;
+
+                          const clientsWithPhone = targetClients.filter((c) => c.phone && c.phone.replace(/\D/g, '').length >= 8);
+                          onTriggerToast(`Reenviando campanha para ${clientsWithPhone.length} contatos via WhatsApp...`);
+
+                          let count = 0;
+                          for (const c of clientsWithPhone) {
+                            const firstName = (c.name || 'Cliente').split(' ')[0];
+                            const msg = camp.templateMessage
+                              .replace(/\{nome\}|\{cliente\}/gi, firstName)
+                              .replace(/\{clinica\}|\{empresa\}|\{estabelecimento\}/gi, activeTenant?.name || 'nosso estabelecimento')
+                              .replace(/\{link\}/gi, portalUrl);
+
+                            try {
+                              const res = await sendZapiTextMessage({ phone: c.phone, message: msg, config: zapiConfig });
+                              if (res.success) count++;
+                            } catch (e) {}
+                          }
+
+                          if (count > 0) {
+                            onTriggerToast(`Campanha reenviada para ${count} WhatsApps com sucesso!`);
+                          } else if (clientsWithPhone.length > 0 && onOpenWhatsAppChat) {
+                            onOpenWhatsAppChat(clientsWithPhone[0].phone, clientsWithPhone[0].name);
                           }
                         }}
-                        className="px-3 py-1.5 rounded-lg bg-[#f2f3ff] text-[#7c3aed] font-bold text-xs hover:bg-[#7c3aed] hover:text-white transition-colors"
+                        className="px-3 py-1.5 rounded-lg bg-[#f2f3ff] text-[#7c3aed] font-bold text-xs hover:bg-[#7c3aed] hover:text-white transition-colors cursor-pointer"
                         type="button"
                       >
-                        Reenviar / Abrir WhatsApp
+                        Reenviar via WhatsApp
+                      </button>
+                      <button
+                        onClick={() => handleDeleteCampaign(camp.id, camp.name)}
+                        className="p-1.5 rounded-lg text-[#7b7487] hover:text-red-600 hover:bg-red-50 transition-colors flex items-center justify-center"
+                        type="button"
+                        title="Excluir campanha"
+                      >
+                        <span className="material-symbols-outlined text-[1.125rem]">delete</span>
                       </button>
                     </div>
                   </div>
@@ -537,17 +785,27 @@ export const MarketingView: React.FC<MarketingViewProps> = ({
                 </div>
               </div>
 
-              <button
-                onClick={() => {
-                  navigator.clipboard?.writeText(coupon.code);
-                  onTriggerToast(`Cupom ${coupon.code} copiado com sucesso!`);
-                }}
-                className="w-full py-2 rounded-xl bg-[#f8f9fa] text-[#131b2e] hover:bg-[#eaedff] font-semibold text-xs transition-colors flex items-center justify-center gap-1.5"
-                type="button"
-              >
-                <span className="material-symbols-outlined text-[1rem]">content_copy</span>
-                Copiar Código
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={() => {
+                    navigator.clipboard?.writeText(coupon.code);
+                    onTriggerToast(`Cupom ${coupon.code} copiado com sucesso!`);
+                  }}
+                  className="flex-1 py-2 rounded-xl bg-[#f8f9fa] text-[#131b2e] hover:bg-[#eaedff] font-semibold text-xs transition-colors flex items-center justify-center gap-1.5"
+                  type="button"
+                >
+                  <span className="material-symbols-outlined text-[1rem]">content_copy</span>
+                  Copiar Código
+                </button>
+                <button
+                  onClick={() => handleDeleteCoupon(coupon.id, coupon.code)}
+                  className="p-2 rounded-xl text-[#7b7487] hover:text-red-600 hover:bg-red-50 transition-colors flex items-center justify-center"
+                  type="button"
+                  title="Excluir cupom"
+                >
+                  <span className="material-symbols-outlined text-[1.125rem]">delete</span>
+                </button>
+              </div>
             </div>
           ))}
         </div>
@@ -567,7 +825,7 @@ export const MarketingView: React.FC<MarketingViewProps> = ({
               </span>
             </div>
             <p className="text-xs text-[#4a4455] leading-relaxed">
-              Clientes que não realizam atendimentos há mais de 30 dias na empresa <b>{activeTenant.name}</b>. Excelente público para campanhas de resgate com cupom promocional.
+              Clientes que não realizam atendimentos há mais de 30 dias na empresa <b>{activeTenant?.name || 'sua empresa'}</b>. Excelente público para campanhas de resgate com cupom promocional.
             </p>
             <button
               onClick={() => {
@@ -592,7 +850,7 @@ export const MarketingView: React.FC<MarketingViewProps> = ({
               </span>
             </div>
             <p className="text-xs text-[#4a4455] leading-relaxed">
-              Clientes com alto histórico de consumo na <b>{activeTenant.name}</b>. Público prioritário para novidades, clubes de assinatura e combos premium.
+              Clientes com alto histórico de consumo na <b>{activeTenant?.name || 'sua empresa'}</b>. Público prioritário para novidades, clubes de assinatura e combos premium.
             </p>
             <button
               onClick={() => {

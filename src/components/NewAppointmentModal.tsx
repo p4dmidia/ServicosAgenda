@@ -16,10 +16,16 @@ export const NewAppointmentModal: React.FC<NewAppointmentModalProps> = ({
   services = [],
   professionals = [],
 }) => {
+  const getTodayIso = () => {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  };
+
   const [clientName, setClientName] = useState('');
-  const [clientPhone, setClientPhone] = useState('+55 11 ');
+  const [clientPhone, setClientPhone] = useState('+55 ');
   const [service, setService] = useState('');
   const [professional, setProfessional] = useState('');
+  const [date, setDate] = useState<string>(getTodayIso);
   const [time, setTime] = useState('09:00');
   const [notes, setNotes] = useState('');
 
@@ -47,6 +53,7 @@ export const NewAppointmentModal: React.FC<NewAppointmentModalProps> = ({
 
     const newApt: Appointment = {
       id: `apt-${Date.now()}`,
+      date: date,
       time: time,
       clientName: clientName.trim(),
       clientPhone: clientPhone.trim(),
@@ -61,6 +68,7 @@ export const NewAppointmentModal: React.FC<NewAppointmentModalProps> = ({
       status: 'CONFIRMADO',
       price: matchedService?.price || 65,
       duration: matchedService?.duration || '30 min',
+      notes: notes.trim() || undefined,
     };
 
     onAddAppointment(newApt);
@@ -71,12 +79,10 @@ export const NewAppointmentModal: React.FC<NewAppointmentModalProps> = ({
     <div
       id="modal-novo-agendamento-backdrop"
       className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4 animate-in fade-in duration-200"
-      onClick={onClose}
     >
       <div
         id="modal-novo-agendamento-content"
         className="bg-white rounded-2xl w-full max-w-lg shadow-2xl border border-[#eaedff] overflow-hidden animate-in zoom-in-95 duration-200"
-        onClick={(e) => e.stopPropagation()}
       >
         <div className="p-5 bg-[#f2f3ff] border-b border-[#eaedff] flex items-center justify-between">
           <div className="flex items-center gap-2.5">
@@ -184,6 +190,19 @@ export const NewAppointmentModal: React.FC<NewAppointmentModalProps> = ({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className="text-xs font-semibold text-[#131b2e] block mb-1">
+                Data do Agendamento *
+              </label>
+              <input
+                type="date"
+                required
+                value={date}
+                onChange={(e) => setDate(e.target.value)}
+                className="w-full h-10 px-3 rounded-lg border border-[#cbd5e1] text-xs sm:text-sm text-[#131b2e] focus:outline-none focus:border-[#7c3aed] bg-white cursor-pointer"
+              />
+            </div>
+
+            <div>
+              <label className="text-xs font-semibold text-[#131b2e] block mb-1">
                 Horário *
               </label>
               <select
@@ -200,15 +219,15 @@ export const NewAppointmentModal: React.FC<NewAppointmentModalProps> = ({
                 )}
               </select>
             </div>
+          </div>
 
-            <div>
-              <label className="text-xs font-semibold text-[#131b2e] block mb-1">
-                Notificação WhatsApp
-              </label>
-              <div className="h-10 flex items-center gap-2 px-3 rounded-lg bg-[#f2f3ff] text-xs text-[#4a4455]">
-                <span className="material-symbols-outlined text-emerald-600 text-[1.125rem]">check_circle</span>
-                <span>Disparo automático ativado</span>
-              </div>
+          <div>
+            <label className="text-xs font-semibold text-[#131b2e] block mb-1">
+              Notificação WhatsApp
+            </label>
+            <div className="h-10 flex items-center gap-2 px-3 rounded-lg bg-[#f2f3ff] text-xs text-[#4a4455]">
+              <span className="material-symbols-outlined text-emerald-600 text-[1.125rem]">check_circle</span>
+              <span>Disparo automático no WhatsApp do cliente ativado</span>
             </div>
           </div>
 

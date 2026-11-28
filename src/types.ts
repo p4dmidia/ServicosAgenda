@@ -17,7 +17,8 @@ export type ScreenType =
   | 'configuracoes'
   | 'ajuda-e-suporte'
   | 'super-admin'
-  | 'agendamento-online';
+  | 'agendamento-online'
+  | 'formularios';
 
 export type AppointmentStatus = 
   | 'CONFIRMADO' 
@@ -31,6 +32,24 @@ export type AppointmentStatus =
 export interface TenantSettings {
   allowSignalBooking: boolean;
   signalAmount: number;
+  depositType?: 'percentage' | 'fixed' | 'none';
+  depositPercentage?: number;
+  depositFixedAmount?: number;
+  depositGateway?: 'pix_manual' | 'mercadopago' | 'asaas' | 'efi' | 'stripe';
+  depositMercadoPagoAccessToken?: string;
+  depositMercadoPagoPublicKey?: string;
+  depositAsaasApiKey?: string;
+  depositAsaasEnvironment?: 'production' | 'sandbox';
+  depositEfiClientId?: string;
+  depositEfiClientSecret?: string;
+  depositEfiPixKey?: string;
+  depositStripePublishableKey?: string;
+  depositStripeSecretKey?: string;
+  depositPixKey?: string;
+  depositPixKeyType?: 'cpf' | 'cnpj' | 'email' | 'telefone' | 'aleatoria';
+  depositPixMerchantName?: string;
+  depositPixMerchantCity?: string;
+  depositInstructions?: string;
   primaryColor: string;
   secondaryColor?: string;
   reminderHoursBefore: number[];
@@ -43,6 +62,41 @@ export interface TenantSettings {
     open: string;
     close: string;
   };
+  intervalMinutes?: number;
+  minAdvanceHours?: number;
+  workDays?: string[];
+  notifications?: {
+    reminder24h?: boolean;
+    reminder2h?: boolean;
+    npsReview?: boolean;
+    reactivationAlert?: boolean;
+  };
+  pixKey?: string;
+  professionalSchedules?: Record<string, {
+    workDays?: string[];
+    open?: string;
+    close?: string;
+    lunchStart?: string;
+    lunchEnd?: string;
+    intervalMinutes?: number;
+  }>;
+  loyaltyConfig?: FidelidadeConfig;
+  loyaltyAdjustments?: Record<string, { cashbackDelta: number; pointsDelta: number; redeemedDelta: number; earnedDelta: number }>;
+  campaigns?: any[];
+  coupons?: any[];
+  subscriptionPlans?: SubscriptionPlan[];
+  clientSubscriptions?: ClientSubscription[];
+  afiliadosConfig?: {
+    defaultCommissionPercent: number;
+    payoutDay: number;
+    cookieDays: number;
+  };
+  afiliadosList?: AfiliadoItem[];
+  afiliadosLeads?: AfiliadoLead[];
+  agenteIaConfig?: AgenteIaConfig;
+  chatbotFlow?: ChatbotFlowConfig;
+  customForms?: CustomForm[];
+  formSubmissions?: FormSubmission[];
 }
 
 export interface Tenant {
@@ -52,6 +106,10 @@ export interface Tenant {
   type: 'clinica' | 'barbearia' | 'salao' | 'estetica';
   status: 'ativo' | 'suspenso' | 'pendente';
   plan: 'Bronze' | 'Prata' | 'Ouro' | 'Pro' | 'Enterprise';
+  subscriptionStatus?: 'trial' | 'active' | 'past_due' | 'canceled' | 'suspended';
+  trialEndsAt?: string;
+  subscriptionExpiresAt?: string;
+  currentPlan?: 'starter' | 'pro' | 'enterprise';
   monthlyFee: number;
   ownerName: string;
   ownerEmail: string;
@@ -64,9 +122,13 @@ export interface Tenant {
   settings: TenantSettings;
 }
 
+
 export interface Appointment {
   id: string;
   tenantId?: string;
+  clientId?: string;
+  serviceId?: string;
+  professionalId?: string;
   time: string;
   clientName: string;
   clientPhone: string;
@@ -78,6 +140,7 @@ export interface Appointment {
   price?: number;
   duration?: string;
   date?: string;
+  notes?: string;
 }
 
 export interface Professional {
@@ -115,6 +178,8 @@ export interface ServiceItem {
   price: number;
   description: string;
 }
+
+export type Service = ServiceItem;
 
 export interface AttentionItem {
   id: string;
@@ -257,5 +322,131 @@ export interface AgenteIaConfig {
   specialInstructions: string;
   simulatedConversationsCount: number;
 }
+
+// ETAPA: CHATBOT DE ATENDIMENTO VISUAL (ESTILO MANYCHAT - CLICA E ARRASTA)
+export type ChatbotNodeType = 
+  | 'trigger'          // Gatilho inicial
+  | 'message'          // Mensagem de texto com variáveis
+  | 'menu'             // Menu com botões interativos
+  | 'appointment_link' // Envio do link de agendamento online
+  | 'human_handoff'    // Transferência para atendente humano
+  | 'question'         // Pergunta com resposta do cliente
+  | 'delay';           // Espera / Digitando...
+
+export interface ChatbotButton {
+  id: string;
+  label: string;
+  targetNodeId: string;
+}
+
+export interface ChatbotNode {
+  id: string;
+  type: ChatbotNodeType;
+  title: string;
+  x: number;
+  y: number;
+  content: string;
+  triggerKeywords?: string[];
+  buttons?: ChatbotButton[];
+  nextNodeId?: string;
+  variableName?: string;
+  delaySeconds?: number;
+}
+
+export interface ChatbotFlowConfig {
+  enabled: boolean;
+  botName: string;
+  nodes: ChatbotNode[];
+  simulatedConversationsCount: number;
+  fallbackMessage: string;
+  humanHandoffPhone: string;
+}
+
+// ==============================================================================
+// ETAPA: FORMULÁRIOS DINÂMICOS, ANAMNESE & PRONTUÁRIO TÉCNICO
+// ==============================================================================
+export type FormFieldType = 
+  | 'text' 
+  | 'textarea' 
+  | 'number' 
+  | 'date' 
+  | 'boolean' 
+  | 'boolean_with_text' 
+  | 'select' 
+  | 'checkbox_group' 
+  | 'terms_agreement'
+  | 'signature';
+
+export interface FormField {
+  id: string;
+  label: string;
+  type: FormFieldType;
+  placeholder?: string;
+  required?: boolean;
+  options?: string[]; // Para select e checkbox_group
+  subLabel?: string;
+  helpText?: string;
+  conditionFieldId?: string;
+  conditionValue?: any;
+}
+
+export interface FormSection {
+  id: string;
+  title: string;
+  description?: string;
+  fields: FormField[];
+}
+
+export interface CustomForm {
+  id: string;
+  tenantId?: string;
+  title: string;
+  description: string;
+  category: 'toxina_botulinica' | 'depilacao_laser' | 'anamnese_geral' | 'termo_consentimento' | 'personalizado';
+  linkedServiceIds: string[]; // IDs dos serviços do catálogo vinculados
+  isRequired: boolean;
+  sections: FormSection[];
+  hasProductDataSection?: boolean; // Para diluição, lote, validade (injetáveis como Botox)
+  active: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ProductApplicationData {
+  productBrand?: string;
+  lotNumber?: string;
+  expirationDate?: string;
+  dilutionDate?: string;
+  dilutionVolume?: string;
+  diluentUsed?: string;
+  unitsApplied?: number;
+  applicationDate?: string;
+  professionalNotes?: string;
+}
+
+export interface FormSubmission {
+  id: string;
+  tenantId: string;
+  formId: string;
+  formTitle: string;
+  clientId: string;
+  clientName: string;
+  clientPhone: string;
+  clientEmail?: string;
+  clientCpf?: string;
+  appointmentId?: string;
+  serviceId?: string;
+  serviceName?: string;
+  professionalName?: string;
+  answers: Record<string, any>;
+  productData?: ProductApplicationData;
+  signature?: string;
+  signatureAccepted?: boolean;
+  status?: 'completo' | 'parcial';
+  signedAt?: string;
+  createdAt: string;
+}
+
+
 
 

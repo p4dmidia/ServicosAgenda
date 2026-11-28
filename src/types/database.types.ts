@@ -741,6 +741,15 @@ export interface Database {
         };
         Returns: string;
       };
+      register_new_company: {
+        Args: {
+          p_business_name: string;
+          p_segment: string;
+          p_owner_name: string;
+          p_owner_phone?: string | null;
+        };
+        Returns: Database['public']['Tables']['tenants']['Row'];
+      };
     };
   };
 }

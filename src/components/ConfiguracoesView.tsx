@@ -1,25 +1,76 @@
 import React, { useState, useEffect } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useTenant } from '../context/TenantContext';
+import { ContractModal } from './auth/ContractModal';
 
 interface ConfiguracoesViewProps {
   onTriggerToast: (msg: string) => void;
 }
 
+type TabType = 'geral' | 'agenda' | 'notificacoes' | 'integracoes';
+
+const ALL_WEEK_DAYS = ['Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado', 'Domingo'];
+
 export const ConfiguracoesView: React.FC<ConfiguracoesViewProps> = ({ onTriggerToast }) => {
   const { activeTenant, updateTenant } = useTenant();
+  const [searchParams, setSearchParams] = useSearchParams();
 
-  const [activeTab, setActiveTab] = useState<'geral' | 'agenda' | 'notificacoes' | 'integracoes'>('geral');
+  // Tab persistence via URL search param + localStorage fallback
+  const currentTabFromUrl = searchParams.get('tab') as TabType | null;
+  const initialTab: TabType = (
+    currentTabFromUrl && ['geral', 'agenda', 'notificacoes', 'integracoes'].includes(currentTabFromUrl)
+      ? currentTabFromUrl
+      : (localStorage.getItem('saas_config_active_tab') as TabType) || 'geral'
+  );
+
+  const [activeTab, setActiveTabState] = useState<TabType>(initialTab);
+  const [isSaving, setIsSaving] = useState(false);
+  const [isContractModalOpen, setIsContractModalOpen] = useState(false);
+
+  const setActiveTab = (tab: TabType) => {
+    setActiveTabState(tab);
+    localStorage.setItem('saas_config_active_tab', tab);
+    setSearchParams({ tab }, { replace: true });
+  };
 
   // Form Geral
-  const [name, setName] = useState(activeTenant.name);
-  const [slug, setSlug] = useState(activeTenant.slug);
-  const [phone, setPhone] = useState(activeTenant.ownerPhone);
-  const [email, setEmail] = useState(activeTenant.ownerEmail);
-  const [address, setAddress] = useState(activeTenant.address);
-  const [logo, setLogo] = useState(activeTenant.logo || '');
-  const [primaryColor, setPrimaryColor] = useState(activeTenant.settings.primaryColor || '#7c3aed');
+  const [name, setName] = useState(activeTenant?.name || '');
+  const [slug, setSlug] = useState(activeTenant?.slug || '');
+  const [phone, setPhone] = useState(activeTenant?.ownerPhone || '');
+  const [email, setEmail] = useState(activeTenant?.ownerEmail || '');
+  const [address, setAddress] = useState(activeTenant?.address || '');
+  const [logo, setLogo] = useState(activeTenant?.logo || '');
+  const [primaryColor, setPrimaryColor] = useState(activeTenant?.settings?.primaryColor || '#7c3aed');
 
+  // Form Agenda
+  const [intervalMinutes, setIntervalMinutes] = useState(String(activeTenant?.settings?.intervalMinutes ?? '15'));
+  const [minAdvanceHours, setMinAdvanceHours] = useState(String(activeTenant?.settings?.minAdvanceHours ?? '2'));
+  const [openTime, setOpenTime] = useState(activeTenant?.settings?.businessHours?.open || '08:00');
+  const [closeTime, setCloseTime] = useState(activeTenant?.settings?.businessHours?.close || '19:00');
+  const [workDays, setWorkDays] = useState<string[]>(
+    activeTenant?.settings?.workDays || ['Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado']
+  );
+
+  // Form Notificações
+  const [reminder24h, setReminder24h] = useState(activeTenant?.settings?.notifications?.reminder24h ?? true);
+  const [reminder2h, setReminder2h] = useState(activeTenant?.settings?.notifications?.reminder2h ?? true);
+  const [npsReview, setNpsReview] = useState(activeTenant?.settings?.notifications?.npsReview ?? true);
+  const [reactivationAlert, setReactivationAlert] = useState(activeTenant?.settings?.notifications?.reactivationAlert ?? true);
+
+  // Form Integrações
+  const [pixKey, setPixKey] = useState(activeTenant?.settings?.pixKey || '');
+  const [requireSignal, setRequireSignal] = useState(activeTenant?.settings?.allowSignalBooking ?? false);
+  const [signalValue, setSignalValue] = useState(activeTenant?.settings?.signalAmount || 30);
+
+  // Track loaded tenant ID to avoid wiping user edits on unrelated re-renders
+  const loadedTenantIdRef = React.useRef<string | null>(null);
+
+  // Keep state synced ONLY when switching to a different tenant ID
   useEffect(() => {
+    if (!activeTenant) return;
+    if (loadedTenantIdRef.current === activeTenant.id) return;
+    loadedTenantIdRef.current = activeTenant.id;
+
     setName(activeTenant.name || '');
     setSlug(activeTenant.slug || '');
     setPhone(activeTenant.ownerPhone || '');
@@ -27,9 +78,33 @@ export const ConfiguracoesView: React.FC<ConfiguracoesViewProps> = ({ onTriggerT
     setAddress(activeTenant.address || '');
     setLogo(activeTenant.logo || '');
     setPrimaryColor(activeTenant.settings?.primaryColor || '#7c3aed');
+
+    setOpenTime(activeTenant.settings?.businessHours?.open || '08:00');
+    setCloseTime(activeTenant.settings?.businessHours?.close || '19:00');
+    setIntervalMinutes(String(activeTenant.settings?.intervalMinutes ?? '15'));
+    setMinAdvanceHours(String(activeTenant.settings?.minAdvanceHours ?? '2'));
+    if (activeTenant.settings?.workDays) {
+      setWorkDays(activeTenant.settings.workDays);
+    }
+
+    setReminder24h(activeTenant.settings?.notifications?.reminder24h ?? true);
+    setReminder2h(activeTenant.settings?.notifications?.reminder2h ?? true);
+    setNpsReview(activeTenant.settings?.notifications?.npsReview ?? true);
+    setReactivationAlert(activeTenant.settings?.notifications?.reactivationAlert ?? true);
+
+    setPixKey(activeTenant.settings?.pixKey || '');
     setRequireSignal(activeTenant.settings?.allowSignalBooking ?? false);
     setSignalValue(activeTenant.settings?.signalAmount || 30);
   }, [activeTenant]);
+
+  if (!activeTenant) {
+    return (
+      <div className="min-h-[280px] flex flex-col items-center justify-center p-6 text-center">
+        <span className="material-symbols-outlined animate-spin text-[#7c3aed] text-3xl mb-2">sync</span>
+        <p className="text-sm font-semibold text-[#131b2e]">Carregando configurações da empresa...</p>
+      </div>
+    );
+  }
 
   // Quick preset colors
   const colorPresets = [
@@ -41,64 +116,155 @@ export const ConfiguracoesView: React.FC<ConfiguracoesViewProps> = ({ onTriggerT
     { name: 'Preto Carbono', hex: '#18181b' },
   ];
 
-  // Form Agenda
-  const [intervalMinutes, setIntervalMinutes] = useState('15');
-  const [minAdvanceHours, setMinAdvanceHours] = useState('2');
-  const [openTime, setOpenTime] = useState('08:00');
-  const [closeTime, setCloseTime] = useState('19:00');
+  const toggleWorkDay = (day: string) => {
+    setWorkDays((prev) =>
+      prev.includes(day) ? prev.filter((d) => d !== day) : [...prev, day]
+    );
+  };
 
-  // Form Notificações
-  const [reminder24h, setReminder24h] = useState(true);
-  const [reminder2h, setReminder2h] = useState(true);
-  const [npsReview, setNpsReview] = useState(true);
-  const [reactivationAlert, setReactivationAlert] = useState(true);
-
-  // Form Integrações
-  const [pixKey, setPixKey] = useState('pix@clinicabellavita.com.br');
-  const [requireSignal, setRequireSignal] = useState(activeTenant.settings.allowSignalBooking);
-  const [signalValue, setSignalValue] = useState(activeTenant.settings.signalAmount || 50);
-
-  const handleSaveGeneral = (e: React.FormEvent) => {
-    e.preventDefault();
-    updateTenant(activeTenant.id, {
-      name,
-      slug,
-      ownerPhone: phone,
-      ownerEmail: email,
-      address,
-      logo,
-      settings: {
+  const handleSaveGeneral = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    setIsSaving(true);
+    try {
+      const updatedSettings = {
         ...activeTenant.settings,
         primaryColor,
-      },
-    });
-    onTriggerToast('Informações e identidade visual salvas com sucesso!');
+      };
+      await updateTenant(activeTenant.id, {
+        name,
+        slug,
+        ownerPhone: phone,
+        ownerEmail: email,
+        address,
+        logo,
+        settings: updatedSettings,
+      });
+      onTriggerToast('Informações e identidade visual salvas com sucesso!');
+    } catch (err) {
+      console.error(err);
+      onTriggerToast('Erro ao salvar alterações.');
+    } finally {
+      setIsSaving(false);
+    }
   };
 
-  const handleSaveAgenda = (e: React.FormEvent) => {
-    e.preventDefault();
-    onTriggerToast('Parâmetros operacionais da agenda atualizados!');
-  };
-
-  const handleSaveNotifications = (e: React.FormEvent) => {
-    e.preventDefault();
-    onTriggerToast('Regras de notificações do WhatsApp salvas!');
-  };
-
-  const handleSaveIntegrations = (e: React.FormEvent) => {
-    e.preventDefault();
-    updateTenant(activeTenant.id, {
-      settings: {
+  const handleSaveAgenda = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    setIsSaving(true);
+    try {
+      const updatedSettings = {
         ...activeTenant.settings,
-        allowSignalBooking: requireSignal,
-        signalAmount: signalValue,
-      },
-    });
-    onTriggerToast('Integrações e pagamentos atualizados com sucesso!');
+        businessHours: {
+          open: openTime,
+          close: closeTime,
+        },
+        intervalMinutes: Number(intervalMinutes),
+        minAdvanceHours: Number(minAdvanceHours),
+        workDays,
+      };
+      await updateTenant(activeTenant.id, {
+        settings: updatedSettings,
+      });
+      onTriggerToast('Parâmetros operacionais da agenda atualizados com sucesso!');
+    } catch (err) {
+      console.error(err);
+      onTriggerToast('Erro ao salvar regras de agenda.');
+    } finally {
+      setIsSaving(false);
+    }
   };
 
-  const bookingUrl = `${window.location.origin}/agendar/${activeTenant.slug}`;
-  const portalUrl = `${window.location.origin}/portal/${activeTenant.slug}`;
+  const handleSaveNotifications = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    setIsSaving(true);
+    try {
+      const updatedSettings = {
+        ...activeTenant.settings,
+        notifications: {
+          reminder24h,
+          reminder2h,
+          npsReview,
+          reactivationAlert,
+        },
+      };
+      await updateTenant(activeTenant.id, {
+        settings: updatedSettings,
+      });
+      onTriggerToast('Regras de notificações do WhatsApp salvas com sucesso!');
+    } catch (err) {
+      console.error(err);
+      onTriggerToast('Erro ao salvar notificações.');
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const handleSaveIntegrations = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    setIsSaving(true);
+    try {
+      const updatedSettings = {
+        ...activeTenant.settings,
+        pixKey,
+        allowSignalBooking: requireSignal,
+        signalAmount: Number(signalValue),
+      };
+      await updateTenant(activeTenant.id, {
+        settings: updatedSettings,
+      });
+      onTriggerToast('Integrações e pagamentos Pix atualizados com sucesso!');
+    } catch (err) {
+      console.error(err);
+      onTriggerToast('Erro ao salvar integrações.');
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  // Top header button saves all settings across all forms
+  const handleSaveAll = async () => {
+    setIsSaving(true);
+    try {
+      const updatedSettings = {
+        ...activeTenant.settings,
+        primaryColor,
+        businessHours: {
+          open: openTime,
+          close: closeTime,
+        },
+        intervalMinutes: Number(intervalMinutes),
+        minAdvanceHours: Number(minAdvanceHours),
+        workDays,
+        notifications: {
+          reminder24h,
+          reminder2h,
+          npsReview,
+          reactivationAlert,
+        },
+        pixKey,
+        allowSignalBooking: requireSignal,
+        signalAmount: Number(signalValue),
+      };
+      await updateTenant(activeTenant.id, {
+        name,
+        slug,
+        ownerPhone: phone,
+        ownerEmail: email,
+        address,
+        logo,
+        settings: updatedSettings,
+      });
+      onTriggerToast('Todas as configurações foram salvas com sucesso!');
+    } catch (err) {
+      console.error(err);
+      onTriggerToast('Erro ao salvar configurações.');
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const bookingUrl = `${window.location.origin}/agendar/${activeTenant.slug || slug}`;
+  const portalUrl = `${window.location.origin}/portal/${activeTenant.slug || slug}`;
 
   const copyToClipboard = (text: string, label: string) => {
     navigator.clipboard?.writeText(text);
@@ -106,7 +272,7 @@ export const ConfiguracoesView: React.FC<ConfiguracoesViewProps> = ({ onTriggerT
   };
 
   return (
-    <div className="w-full max-w-7xl mx-auto space-y-6 animate-in fade-in duration-300">
+    <div className="w-full max-w-7xl mx-auto space-y-6">
       {/* Top Header */}
       <div className="w-full flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white p-5 rounded-2xl border border-[#eaedff] shadow-sm">
         <div>
@@ -124,20 +290,23 @@ export const ConfiguracoesView: React.FC<ConfiguracoesViewProps> = ({ onTriggerT
 
         <div className="flex items-center gap-2">
           <button
-            onClick={() => onTriggerToast('Configurações sincronizadas!')}
-            className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#7c3aed] text-white text-xs sm:text-sm font-bold hover:bg-[#6b2fd8] transition-all shadow-sm"
+            type="button"
+            onClick={handleSaveAll}
+            disabled={isSaving}
+            className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#7c3aed] text-white text-xs sm:text-sm font-bold hover:bg-[#6b2fd8] transition-all shadow-sm disabled:opacity-50 cursor-pointer"
           >
-            <span className="material-symbols-outlined text-[1.125rem]">sync</span>
-            Salvar Alterações
+            <span className="material-symbols-outlined text-[1.125rem]">save</span>
+            {isSaving ? 'Salvando...' : 'Salvar Alterações'}
           </button>
         </div>
       </div>
 
       {/* Tabs Menu */}
-      <div className="w-full flex border-b border-[#e2e8f0] gap-4">
+      <div className="w-full flex border-b border-[#e2e8f0] gap-4 overflow-x-auto">
         <button
+          type="button"
           onClick={() => setActiveTab('geral')}
-          className={`pb-3 font-semibold text-sm transition-colors border-b-2 flex items-center gap-2 ${
+          className={`pb-3 font-semibold text-sm transition-colors border-b-2 flex items-center gap-2 whitespace-nowrap cursor-pointer ${
             activeTab === 'geral'
               ? 'border-[#7c3aed] text-[#7c3aed]'
               : 'border-transparent text-[#7b7487] hover:text-[#131b2e]'
@@ -148,8 +317,9 @@ export const ConfiguracoesView: React.FC<ConfiguracoesViewProps> = ({ onTriggerT
         </button>
 
         <button
+          type="button"
           onClick={() => setActiveTab('agenda')}
-          className={`pb-3 font-semibold text-sm transition-colors border-b-2 flex items-center gap-2 ${
+          className={`pb-3 font-semibold text-sm transition-colors border-b-2 flex items-center gap-2 whitespace-nowrap cursor-pointer ${
             activeTab === 'agenda'
               ? 'border-[#7c3aed] text-[#7c3aed]'
               : 'border-transparent text-[#7b7487] hover:text-[#131b2e]'
@@ -160,8 +330,9 @@ export const ConfiguracoesView: React.FC<ConfiguracoesViewProps> = ({ onTriggerT
         </button>
 
         <button
+          type="button"
           onClick={() => setActiveTab('notificacoes')}
-          className={`pb-3 font-semibold text-sm transition-colors border-b-2 flex items-center gap-2 ${
+          className={`pb-3 font-semibold text-sm transition-colors border-b-2 flex items-center gap-2 whitespace-nowrap cursor-pointer ${
             activeTab === 'notificacoes'
               ? 'border-[#7c3aed] text-[#7c3aed]'
               : 'border-transparent text-[#7b7487] hover:text-[#131b2e]'
@@ -172,8 +343,9 @@ export const ConfiguracoesView: React.FC<ConfiguracoesViewProps> = ({ onTriggerT
         </button>
 
         <button
+          type="button"
           onClick={() => setActiveTab('integracoes')}
-          className={`pb-3 font-semibold text-sm transition-colors border-b-2 flex items-center gap-2 ${
+          className={`pb-3 font-semibold text-sm transition-colors border-b-2 flex items-center gap-2 whitespace-nowrap cursor-pointer ${
             activeTab === 'integracoes'
               ? 'border-[#7c3aed] text-[#7c3aed]'
               : 'border-transparent text-[#7b7487] hover:text-[#131b2e]'
@@ -217,7 +389,7 @@ export const ConfiguracoesView: React.FC<ConfiguracoesViewProps> = ({ onTriggerT
                     <span className="material-symbols-outlined text-[1.125rem]">content_copy</span>
                   </button>
                   <a
-                    href={`/agendar/${activeTenant.slug}`}
+                    href={`/agendar/${activeTenant.slug || slug}`}
                     target="_blank"
                     rel="noreferrer"
                     className="p-1.5 rounded-lg text-slate-600 hover:bg-slate-100 text-xs font-semibold"
@@ -243,7 +415,7 @@ export const ConfiguracoesView: React.FC<ConfiguracoesViewProps> = ({ onTriggerT
                     <span className="material-symbols-outlined text-[1.125rem]">content_copy</span>
                   </button>
                   <a
-                    href={`/portal/${activeTenant.slug}`}
+                    href={`/portal/${activeTenant.slug || slug}`}
                     target="_blank"
                     rel="noreferrer"
                     className="p-1.5 rounded-lg text-slate-600 hover:bg-slate-100 text-xs font-semibold"
@@ -380,12 +552,49 @@ export const ConfiguracoesView: React.FC<ConfiguracoesViewProps> = ({ onTriggerT
           <div className="pt-4 border-t border-[#eaedff] flex justify-end">
             <button
               type="submit"
-              className="px-6 py-2.5 rounded-xl bg-[#7c3aed] text-white text-xs sm:text-sm font-bold hover:bg-[#6b2fd8] transition-colors shadow-sm"
+              disabled={isSaving}
+              className="px-6 py-2.5 rounded-xl bg-[#7c3aed] text-white text-xs sm:text-sm font-bold hover:bg-[#6b2fd8] transition-colors shadow-sm disabled:opacity-50 cursor-pointer flex items-center gap-2"
             >
-              Salvar Dados da Unidade
+              {isSaving ? (
+                <>
+                  <span className="material-symbols-outlined text-sm animate-spin">progress_activity</span>
+                  <span>Salvando...</span>
+                </>
+              ) : (
+                <>
+                  <span className="material-symbols-outlined text-base">save</span>
+                  <span>Salvar Dados da Unidade</span>
+                </>
+              )}
             </button>
           </div>
         </form>
+      )}
+
+      {/* Card de Contrato de Licenciamento & Termos Jurídicos */}
+      {activeTab === 'geral' && (
+        <div className="bg-white p-5 rounded-2xl border border-[#eaedff] shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="flex items-center gap-3.5">
+            <div className="w-11 h-11 rounded-xl bg-purple-100 text-[#7c3aed] flex items-center justify-center font-bold shrink-0">
+              <span className="material-symbols-outlined text-xl">gavel</span>
+            </div>
+            <div>
+              <h4 className="text-sm font-bold text-[#131b2e]">Contrato de Licenciamento da Plataforma</h4>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Consulte os termos legais de prestação de serviços tecnológicos e conformidade LGPD da sua unidade.
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setIsContractModalOpen(true)}
+            className="px-4 py-2 rounded-xl bg-purple-50 hover:bg-purple-100 text-[#7c3aed] border border-purple-200 text-xs font-bold transition-all flex items-center gap-1.5 shrink-0 cursor-pointer"
+          >
+            <span className="material-symbols-outlined text-sm">visibility</span>
+            <span>Visualizar Contrato Completo</span>
+          </button>
+        </div>
       )}
 
       {/* ======================================================== */}
@@ -427,9 +636,13 @@ export const ConfiguracoesView: React.FC<ConfiguracoesViewProps> = ({ onTriggerT
                 className="w-full px-3.5 py-2.5 rounded-xl border border-[#eaedff] text-sm focus:outline-none focus:border-[#7c3aed]"
               >
                 <option value="0">Sem intervalo</option>
+                <option value="5">5 minutos</option>
                 <option value="10">10 minutos</option>
                 <option value="15">15 minutos (Recomendado)</option>
+                <option value="20">20 minutos</option>
                 <option value="30">30 minutos</option>
+                <option value="45">45 minutos</option>
+                <option value="60">60 minutos</option>
               </select>
             </div>
 
@@ -440,38 +653,62 @@ export const ConfiguracoesView: React.FC<ConfiguracoesViewProps> = ({ onTriggerT
                 onChange={(e) => setMinAdvanceHours(e.target.value)}
                 className="w-full px-3.5 py-2.5 rounded-xl border border-[#eaedff] text-sm focus:outline-none focus:border-[#7c3aed]"
               >
+                <option value="0">Imediato (Sem antecedência)</option>
                 <option value="1">1 hora antes</option>
                 <option value="2">2 horas antes</option>
+                <option value="3">3 horas antes</option>
                 <option value="4">4 horas antes</option>
+                <option value="6">6 horas antes</option>
+                <option value="12">12 horas antes</option>
                 <option value="24">24 horas antes</option>
+                <option value="48">48 horas antes</option>
               </select>
             </div>
           </div>
 
           <div className="p-4 rounded-xl bg-[#f8f9fa] border border-[#eaedff] space-y-2">
-            <h4 className="text-xs font-bold text-[#131b2e]">Dias de Atendimento na Semana</h4>
+            <h4 className="text-xs font-bold text-[#131b2e]">Dias de Atendimento na Semana (Clique para ativar/desativar)</h4>
             <div className="flex flex-wrap gap-2 pt-1">
-              {['Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'].map((day) => (
-                <span
-                  key={day}
-                  className="px-3 py-1.5 rounded-lg bg-[#f2f3ff] text-[#7c3aed] text-xs font-bold border border-purple-100 flex items-center gap-1"
-                >
-                  <span className="material-symbols-outlined text-[1rem]">check</span>
-                  {day}
-                </span>
-              ))}
-              <span className="px-3 py-1.5 rounded-lg bg-gray-100 text-gray-500 text-xs font-medium border border-gray-200">
-                Domingo (Fechado)
-              </span>
+              {ALL_WEEK_DAYS.map((day) => {
+                const isActive = workDays.includes(day);
+                return (
+                  <button
+                    key={day}
+                    type="button"
+                    onClick={() => toggleWorkDay(day)}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold border flex items-center gap-1 transition-all cursor-pointer ${
+                      isActive
+                        ? 'bg-[#f2f3ff] text-[#7c3aed] border-purple-200 shadow-xs'
+                        : 'bg-gray-100 text-gray-400 border-gray-200 hover:bg-gray-200'
+                    }`}
+                  >
+                    <span className="material-symbols-outlined text-[1rem]">
+                      {isActive ? 'check' : 'close'}
+                    </span>
+                    {day} {!isActive && '(Fechado)'}
+                  </button>
+                );
+              })}
             </div>
           </div>
 
           <div className="pt-4 border-t border-[#eaedff] flex justify-end">
             <button
               type="submit"
-              className="px-6 py-2.5 rounded-xl bg-[#7c3aed] text-white text-xs sm:text-sm font-bold hover:bg-[#6b2fd8] transition-colors shadow-sm"
+              disabled={isSaving}
+              className="px-6 py-2.5 rounded-xl bg-[#7c3aed] text-white text-xs sm:text-sm font-bold hover:bg-[#6b2fd8] transition-colors shadow-sm disabled:opacity-50 cursor-pointer flex items-center gap-2"
             >
-              Salvar Regras de Agenda
+              {isSaving ? (
+                <>
+                  <span className="material-symbols-outlined text-sm animate-spin">progress_activity</span>
+                  <span>Salvando...</span>
+                </>
+              ) : (
+                <>
+                  <span className="material-symbols-outlined text-base">save</span>
+                  <span>Salvar Regras de Agenda</span>
+                </>
+              )}
             </button>
           </div>
         </form>
@@ -497,7 +734,7 @@ export const ConfiguracoesView: React.FC<ConfiguracoesViewProps> = ({ onTriggerT
                 type="checkbox"
                 checked={reminder24h}
                 onChange={(e) => setReminder24h(e.target.checked)}
-                className="w-4 h-4 text-[#7c3aed] rounded"
+                className="w-4 h-4 text-[#7c3aed] rounded cursor-pointer"
               />
             </div>
 
@@ -510,7 +747,7 @@ export const ConfiguracoesView: React.FC<ConfiguracoesViewProps> = ({ onTriggerT
                 type="checkbox"
                 checked={reminder2h}
                 onChange={(e) => setReminder2h(e.target.checked)}
-                className="w-4 h-4 text-[#7c3aed] rounded"
+                className="w-4 h-4 text-[#7c3aed] rounded cursor-pointer"
               />
             </div>
 
@@ -523,7 +760,7 @@ export const ConfiguracoesView: React.FC<ConfiguracoesViewProps> = ({ onTriggerT
                 type="checkbox"
                 checked={npsReview}
                 onChange={(e) => setNpsReview(e.target.checked)}
-                className="w-4 h-4 text-[#7c3aed] rounded"
+                className="w-4 h-4 text-[#7c3aed] rounded cursor-pointer"
               />
             </div>
 
@@ -536,7 +773,7 @@ export const ConfiguracoesView: React.FC<ConfiguracoesViewProps> = ({ onTriggerT
                 type="checkbox"
                 checked={reactivationAlert}
                 onChange={(e) => setReactivationAlert(e.target.checked)}
-                className="w-4 h-4 text-[#7c3aed] rounded"
+                className="w-4 h-4 text-[#7c3aed] rounded cursor-pointer"
               />
             </div>
           </div>
@@ -544,9 +781,20 @@ export const ConfiguracoesView: React.FC<ConfiguracoesViewProps> = ({ onTriggerT
           <div className="pt-4 border-t border-[#eaedff] flex justify-end">
             <button
               type="submit"
-              className="px-6 py-2.5 rounded-xl bg-[#7c3aed] text-white text-xs sm:text-sm font-bold hover:bg-[#6b2fd8] transition-colors shadow-sm"
+              disabled={isSaving}
+              className="px-6 py-2.5 rounded-xl bg-[#7c3aed] text-white text-xs sm:text-sm font-bold hover:bg-[#6b2fd8] transition-colors shadow-sm disabled:opacity-50 cursor-pointer flex items-center gap-2"
             >
-              Salvar Regras de Notificação
+              {isSaving ? (
+                <>
+                  <span className="material-symbols-outlined text-sm animate-spin">progress_activity</span>
+                  <span>Salvando...</span>
+                </>
+              ) : (
+                <>
+                  <span className="material-symbols-outlined text-base">save</span>
+                  <span>Salvar Regras de Notificação</span>
+                </>
+              )}
             </button>
           </div>
         </form>
@@ -564,12 +812,12 @@ export const ConfiguracoesView: React.FC<ConfiguracoesViewProps> = ({ onTriggerT
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
             <div>
-              <label className="block text-xs font-bold text-[#131b2e] mb-1">Chave Pix Principal da Clínica</label>
+              <label className="block text-xs font-bold text-[#131b2e] mb-1">Chave Pix Principal da Unidade</label>
               <input
                 type="text"
                 value={pixKey}
                 onChange={(e) => setPixKey(e.target.value)}
-                required
+                placeholder="pix@suaempresa.com.br ou CNPJ / Telefone"
                 className="w-full px-3.5 py-2.5 rounded-xl border border-[#eaedff] text-sm font-mono focus:outline-none focus:border-[#7c3aed]"
               />
             </div>
@@ -580,6 +828,8 @@ export const ConfiguracoesView: React.FC<ConfiguracoesViewProps> = ({ onTriggerT
                 type="number"
                 value={signalValue}
                 onChange={(e) => setSignalValue(Number(e.target.value))}
+                min="0"
+                step="0.5"
                 className="w-full px-3.5 py-2.5 rounded-xl border border-[#eaedff] text-sm font-bold text-[#7c3aed] focus:outline-none"
               />
             </div>
@@ -588,7 +838,7 @@ export const ConfiguracoesView: React.FC<ConfiguracoesViewProps> = ({ onTriggerT
           <div className="flex items-center justify-between p-4 rounded-xl bg-[#f8f9fa] border border-[#eaedff]">
             <div>
               <p className="text-sm font-bold text-[#131b2e]">Exigir Sinal Pix no Agendamento Online</p>
-              <p className="text-xs text-[#7b7487]">O horário só é confirmado após a confirmação do sinal via webhook</p>
+              <p className="text-xs text-[#7b7487]">O horário só é confirmado após a confirmação do sinal via Pix</p>
             </div>
             <label className="relative inline-flex items-center cursor-pointer">
               <input
@@ -601,16 +851,49 @@ export const ConfiguracoesView: React.FC<ConfiguracoesViewProps> = ({ onTriggerT
             </label>
           </div>
 
+          <div className="p-3.5 rounded-xl bg-purple-50/70 border border-purple-200 text-xs text-purple-900 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <span className="material-symbols-outlined text-purple-600">account_balance_wallet</span>
+              <span>
+                Para configurar gateways automatizados da empresa (<strong>Mercado Pago, Asaas, EFI Pay, Stripe e Webhooks</strong>), use a tela completa de <strong>Gateway Pix & Pagamentos</strong>.
+              </span>
+            </div>
+          </div>
+
           <div className="pt-4 border-t border-[#eaedff] flex justify-end">
             <button
               type="submit"
-              className="px-6 py-2.5 rounded-xl bg-[#7c3aed] text-white text-xs sm:text-sm font-bold hover:bg-[#6b2fd8] transition-colors shadow-sm"
+              disabled={isSaving}
+              className="px-6 py-2.5 rounded-xl bg-[#7c3aed] text-white text-xs sm:text-sm font-bold hover:bg-[#6b2fd8] transition-colors shadow-sm disabled:opacity-50 cursor-pointer flex items-center gap-2"
             >
-              Salvar Configurações de Pagamento
+              {isSaving ? (
+                <>
+                  <span className="material-symbols-outlined text-sm animate-spin">progress_activity</span>
+                  <span>Salvando...</span>
+                </>
+              ) : (
+                <>
+                  <span className="material-symbols-outlined text-base">save</span>
+                  <span>Salvar Configurações de Pagamento</span>
+                </>
+              )}
             </button>
           </div>
         </form>
       )}
+
+      {/* Modal de Contrato da Plataforma */}
+      <ContractModal
+        isOpen={isContractModalOpen}
+        onClose={() => setIsContractModalOpen(false)}
+        onAccept={() => setIsContractModalOpen(false)}
+        clientInfo={{
+          name: activeTenant.ownerName,
+          businessName: activeTenant.name,
+          email: activeTenant.ownerEmail,
+          phone: activeTenant.ownerPhone,
+        }}
+      />
     </div>
   );
 };

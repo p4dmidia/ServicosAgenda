@@ -1,36 +1,78 @@
 import { supabase } from '../lib/supabase';
 import { Tenant } from '../types';
 import { Database } from '../types/database.types';
-import { seedInitialTenantCatalog } from './catalogService';
 
 export function mapDbTenantToAppTenant(row: any): Tenant {
   const settings = row.settings || {};
+  const isBarber = (row.segment === 'barbearia') || (row.name?.toLowerCase().includes('barber')) || (settings.segment === 'barbearia');
+  
   return {
     id: row.id,
-    name: row.name || 'Sem nome',
-    slug: row.slug || '',
-    type: (row.segment || 'clinica') as Tenant['type'],
+    name: row.name || settings.companyName || 'Empresa Sem Nome',
+    slug: row.slug || settings.slug || '',
+    type: (row.segment || settings.segment || (isBarber ? 'barbearia' : 'clinica')) as Tenant['type'],
     status: (row.status || 'ativo') as Tenant['status'],
     plan: (row.plan || 'Bronze') as Tenant['plan'],
     monthlyFee: Number(row.monthly_fee) || 0,
-    ownerName: row.owner_name || '',
-    ownerEmail: row.owner_email || '',
-    ownerPhone: row.owner_phone || '',
-    address: row.address || '',
-    logo: row.logo_url || 'https://images.unsplash.com/photo-1519494026892-80bbd2d6fd0d?w=100&auto=format&fit=crop&q=60',
+    ownerName: row.owner_name || settings.owner_name || settings.ownerName || '',
+    ownerEmail: row.owner_email || settings.owner_email || settings.ownerEmail || '',
+    ownerPhone: row.owner_phone || settings.whatsapp || settings.owner_phone || settings.ownerPhone || '',
+    address: row.address || settings.address || '',
+    logo: row.logo_url || settings.logo_url || settings.logo || undefined,
     createdAt: row.created_at ? new Date(row.created_at).toLocaleDateString('pt-BR') : new Date().toLocaleDateString('pt-BR'),
     activeProfessionalsCount: 0,
     activeAppointmentsCount: 0,
     settings: {
+      ...settings,
       allowSignalBooking: settings.allow_signal_booking ?? settings.allowSignalBooking ?? false,
       signalAmount: Number(settings.signal_amount ?? settings.signalAmount ?? 0),
-      primaryColor: settings.primary_color ?? settings.primaryColor ?? '#7c3aed',
+      depositType: settings.deposit_type ?? settings.depositType ?? 'percentage',
+      depositPercentage: Number(settings.deposit_percentage ?? settings.depositPercentage ?? 30),
+      depositFixedAmount: Number(settings.deposit_fixed_amount ?? settings.depositFixedAmount ?? (isBarber ? 25 : 40)),
+      depositGateway: settings.deposit_gateway ?? settings.depositGateway ?? 'pix_manual',
+      depositPixKey: settings.deposit_pix_key ?? settings.depositPixKey ?? settings.pix_key ?? settings.pixKey ?? '',
+      depositPixKeyType: settings.deposit_pix_key_type ?? settings.depositPixKeyType ?? 'telefone',
+      depositPixMerchantName: settings.deposit_pix_merchant_name ?? settings.depositPixMerchantName ?? row.name ?? '',
+      depositPixMerchantCity: settings.deposit_pix_merchant_city ?? settings.depositPixMerchantCity ?? 'BRASIL',
+      depositMercadoPagoAccessToken: settings.deposit_mercadopago_access_token ?? settings.depositMercadoPagoAccessToken ?? '',
+      depositMercadoPagoPublicKey: settings.deposit_mercadopago_public_key ?? settings.depositMercadoPagoPublicKey ?? '',
+      depositAsaasApiKey: settings.deposit_asaas_api_key ?? settings.depositAsaasApiKey ?? '',
+      depositAsaasEnvironment: settings.deposit_asaas_environment ?? settings.depositAsaasEnvironment ?? 'production',
+      depositEfiClientId: settings.deposit_efi_client_id ?? settings.depositEfiClientId ?? '',
+      depositEfiClientSecret: settings.deposit_efi_client_secret ?? settings.depositEfiClientSecret ?? '',
+      depositEfiPixKey: settings.deposit_efi_pix_key ?? settings.depositEfiPixKey ?? '',
+      depositStripePublishableKey: settings.deposit_stripe_publishable_key ?? settings.depositStripePublishableKey ?? '',
+      depositStripeSecretKey: settings.deposit_stripe_secret_key ?? settings.depositStripeSecretKey ?? '',
+      depositInstructions: settings.deposit_instructions ?? settings.depositInstructions ?? 'O sinal garante a sua reserva exclusiva de horário e é abatido do valor total no momento do atendimento.',
+      primaryColor: settings.primary_color ?? settings.primaryColor ?? (isBarber ? '#d97706' : '#7c3aed'),
+      secondaryColor: settings.secondary_color ?? settings.secondaryColor,
       reminderHoursBefore: Array.isArray(settings.reminder_hours_before) 
         ? settings.reminder_hours_before 
         : (typeof settings.reminder_hours_before === 'string' 
             ? settings.reminder_hours_before.split(' ').map(Number) 
             : [24, 2]),
-      segment: (row.segment || settings.segment || 'clinica') as any,
+      segment: (row.segment || settings.segment || (isBarber ? 'barbearia' : 'clinica')) as any,
+      businessHours: settings.business_hours ?? settings.businessHours ?? { open: '08:00', close: '19:00' },
+      intervalMinutes: Number(settings.interval_minutes ?? settings.intervalMinutes ?? 15),
+      minAdvanceHours: Number(settings.min_advance_hours ?? settings.minAdvanceHours ?? 2),
+      workDays: settings.work_days ?? settings.workDays ?? ['Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'],
+      notifications: settings.notifications ?? {
+        reminder24h: true,
+        reminder2h: true,
+        npsReview: true,
+        reactivationAlert: true,
+      },
+      pixKey: settings.pix_key ?? settings.pixKey ?? '',
+      coverImage: settings.cover_image ?? settings.coverImage,
+      instagram: settings.instagram ?? settings.instagram,
+      whatsapp: settings.whatsapp ?? settings.whatsapp,
+      description: settings.description ?? settings.description,
+      loyaltyConfig: settings.loyalty_config ?? settings.loyaltyConfig ?? settings.loyalty,
+      loyaltyAdjustments: settings.loyalty_adjustments ?? settings.loyaltyAdjustments,
+      professionalSchedules: settings.professional_schedules ?? settings.professionalSchedules,
+      campaigns: settings.campaigns || undefined,
+      coupons: settings.coupons || undefined,
+      chatbotFlow: settings.chatbot_flow ?? settings.chatbotFlow ?? undefined,
     },
   };
 }
@@ -82,6 +124,59 @@ export async function fetchTenantsFromSupabase(): Promise<Tenant[]> {
   return tenants;
 }
 
+export async function fetchTenantBySlugFromSupabase(slug: string): Promise<Tenant | null> {
+  const normalized = (slug || '').toLowerCase().trim();
+  if (!normalized) return null;
+
+  // 1. Consulta direta na tabela tenants por slug exato
+  try {
+    const { data, error } = await supabase
+      .from('tenants')
+      .select('*')
+      .eq('slug', normalized)
+      .maybeSingle();
+
+    if (!error && data) {
+      return mapDbTenantToAppTenant(data);
+    }
+  } catch (err) {
+    // ignore
+  }
+
+  // 2. Consulta direta na tabela tenants por slug base ou prefixo
+  try {
+    const baseSlug = normalized.replace(/-\d+$/, '');
+    const { data: listData, error: listErr } = await supabase
+      .from('tenants')
+      .select('*')
+      .or(`slug.eq.${normalized},slug.eq.${baseSlug},slug.ilike.${baseSlug}%`)
+      .limit(1);
+
+    if (!listErr && listData && listData.length > 0) {
+      return mapDbTenantToAppTenant(listData[0]);
+    }
+  } catch (err) {
+    // ignore
+  }
+
+  // 3. Consulta na view pública public_tenant_info
+  try {
+    const { data: viewData, error: viewErr } = await supabase
+      .from('public_tenant_info')
+      .select('*')
+      .eq('slug', normalized)
+      .maybeSingle();
+
+    if (!viewErr && viewData) {
+      return mapDbTenantToAppTenant(viewData);
+    }
+  } catch (err) {
+    // ignore
+  }
+
+  return null;
+}
+
 export async function createTenantInSupabase(
   tenantData: Omit<Tenant, 'id' | 'createdAt' | 'activeAppointmentsCount' | 'activeProfessionalsCount'>
 ): Promise<Tenant> {
@@ -120,158 +215,117 @@ export async function createTenantInSupabase(
 }
 
 /**
- * Provisions a complete company tenant in Supabase for a newly registered user
+ * Provisions a complete company tenant in Supabase via the SECURITY DEFINER RPC
+ * `register_new_company`, which atomically creates the tenant, links the owner in
+ * `tenant_members`, and upserts `profiles`. Propagates real errors to the caller.
  */
 export async function provisionNewCompanyTenant(params: {
-  userId: string;
+  userId?: string;
   businessName: string;
   segment: string;
   ownerName: string;
-  ownerEmail: string;
-  ownerPhone?: string;
+  ownerEmail?: string;
+  ownerPhone?: string | null;
 }): Promise<Tenant> {
-  const baseSlug = (params.businessName || 'empresa')
-    .toLowerCase()
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '') || 'empresa';
+  const { data, error } = await supabase.rpc('register_new_company', {
+    p_business_name: params.businessName,
+    p_segment: params.segment || 'outro',
+    p_owner_name: params.ownerName,
+    p_owner_phone: params.ownerPhone?.trim() || null,
+  });
 
-  const randomSuffix = Math.floor(1000 + Math.random() * 9000);
-  const uniqueSlug = `${baseSlug}-${randomSuffix}`;
-
-  const isBarber = params.segment?.toLowerCase().includes('barbearia');
-  const primaryColor = isBarber ? '#b45309' : '#7c3aed';
-
-  const tenantPayload = {
-    name: params.businessName,
-    slug: uniqueSlug,
-    segment: params.segment || 'barbearia',
-    status: 'ativo',
-    plan: 'Pro',
-    monthly_fee: 197.0,
-    owner_name: params.ownerName,
-    owner_email: params.ownerEmail,
-    owner_phone: params.ownerPhone || '',
-    address: 'Endereço Comercial Principal',
-    settings: {
-      allow_signal_booking: true,
-      signal_amount: isBarber ? 25.0 : 40.0,
-      primary_color: primaryColor,
-      reminder_hours_before: [24, 2],
-      segment: params.segment,
-    },
-  };
-
-  let createdTenant: Tenant;
-
-  // 1. Insert tenant row in Supabase
-  try {
-    const { data: tenantRow, error: tenantErr } = await supabase
-      .from('tenants')
-      .insert(tenantPayload)
-      .select()
-      .single();
-
-    if (!tenantErr && tenantRow) {
-      createdTenant = mapDbTenantToAppTenant(tenantRow);
-    } else {
-      console.warn('Tentativa de insert em public.tenants bloqueada por RLS ou política. Usando fallback de tenant:', tenantErr?.message);
-      // Fallback tenant UUID: use user's UUID if valid 36-char string or generate unique identifier
-      const fallbackTenantId = params.userId && params.userId.length === 36 
-        ? params.userId 
-        : '11111111-1111-1111-1111-111111111111';
-      createdTenant = {
-        id: fallbackTenantId,
-        name: params.businessName || 'Minha Empresa',
-        slug: uniqueSlug,
-        type: (params.segment || 'barbearia') as any,
-        status: 'ativo',
-        plan: 'Pro',
-        monthlyFee: 197.0,
-        ownerName: params.ownerName,
-        ownerEmail: params.ownerEmail,
-        ownerPhone: params.ownerPhone || '',
-        address: 'Endereço Comercial Principal',
-        logo: 'https://images.unsplash.com/photo-1519494026892-80bbd2d6fd0d?w=100&auto=format&fit=crop&q=60',
-        createdAt: new Date().toLocaleDateString('pt-BR'),
-        activeProfessionalsCount: 1,
-        activeAppointmentsCount: 0,
-        settings: {
-          allowSignalBooking: true,
-          signalAmount: isBarber ? 25.0 : 40.0,
-          primaryColor: primaryColor,
-          reminderHoursBefore: [24, 2],
-          segment: params.segment as any,
-        },
-      };
-    }
-  } catch (err: any) {
-    console.warn('Exceção ao inserir tenant no Supabase:', err);
-    const fallbackTenantId = params.userId && params.userId.length === 36 
-      ? params.userId 
-      : '11111111-1111-1111-1111-111111111111';
-    createdTenant = {
-      id: fallbackTenantId,
-      name: params.businessName || 'Minha Empresa',
-      slug: uniqueSlug,
-      type: (params.segment || 'barbearia') as any,
-      status: 'ativo',
-      plan: 'Pro',
-      monthlyFee: 197.0,
-      ownerName: params.ownerName,
-      ownerEmail: params.ownerEmail,
-      ownerPhone: params.ownerPhone || '',
-      address: 'Endereço Comercial Principal',
-      logo: 'https://images.unsplash.com/photo-1519494026892-80bbd2d6fd0d?w=100&auto=format&fit=crop&q=60',
-      createdAt: new Date().toLocaleDateString('pt-BR'),
-      activeProfessionalsCount: 1,
-      activeAppointmentsCount: 0,
-      settings: {
-        allowSignalBooking: true,
-        signalAmount: isBarber ? 25.0 : 40.0,
-        primaryColor: primaryColor,
-        reminderHoursBefore: [24, 2],
-        segment: params.segment as any,
-      },
-    };
+  if (error) {
+    console.error('Erro ao registrar empresa via RPC register_new_company:', error);
+    throw new Error(error.message || 'Não foi possível cadastrar a empresa. Tente novamente.');
   }
 
-  // 2. Insert tenant_member row linking the authenticated user as owner
-  try {
-    await supabase.from('tenant_members').insert({
-      tenant_id: createdTenant.id,
-      user_id: params.userId,
-      role: 'owner',
-    });
-  } catch (mErr) {
-    console.warn('Aviso ao vincular tenant_members:', mErr);
+  if (!data) {
+    throw new Error('O servidor não retornou os dados da empresa cadastrada.');
   }
 
-  // 3. Upsert profile in public.profiles
-  try {
-    await supabase.from('profiles').upsert({
-      id: params.userId,
-      full_name: params.ownerName,
-      phone: params.ownerPhone || null,
-    });
-  } catch (pErr) {
-    console.warn('Aviso ao atualizar profile:', pErr);
-  }
-
-  // 4. Seed initial catalog (services & professional) for this tenant
-  try {
-    await seedInitialTenantCatalog(createdTenant.id, params.segment, params.ownerName);
-  } catch (cErr) {
-    console.warn('Aviso ao criar catálogo inicial:', cErr);
-  }
-
-  return createdTenant;
+  return mapDbTenantToAppTenant(data);
 }
 
 export async function updateTenantInSupabase(id: string, updates: Partial<Tenant>): Promise<void> {
-  const payload: Database['public']['Tables']['tenants']['Update'] = {};
+  const { data: userData } = await supabase.auth.getUser();
+  const user = userData?.user;
 
+  // Try fetching current row first to merge settings accurately
+  let existingSettings: any = {};
+  let existingRow: any = null;
+
+  try {
+    const { data } = await supabase
+      .from('tenants')
+      .select('*')
+      .eq('id', id)
+      .maybeSingle();
+    if (data) {
+      existingRow = data;
+      existingSettings = (data.settings as any) || {};
+    }
+  } catch (e) {
+    // Ignore read error
+  }
+
+  const mergedSettings = updates.settings ? {
+    ...existingSettings,
+    ...(updates.settings || {}),
+    allow_signal_booking: updates.settings.allowSignalBooking ?? existingSettings.allow_signal_booking ?? false,
+    signal_amount: updates.settings.signalAmount ?? existingSettings.signal_amount ?? 0,
+    deposit_type: updates.settings.depositType ?? existingSettings.deposit_type ?? 'percentage',
+    deposit_percentage: updates.settings.depositPercentage ?? existingSettings.deposit_percentage ?? 30,
+    deposit_fixed_amount: updates.settings.depositFixedAmount ?? existingSettings.deposit_fixed_amount ?? 0,
+    deposit_gateway: updates.settings.depositGateway ?? existingSettings.deposit_gateway ?? 'pix_manual',
+    deposit_pix_key: updates.settings.depositPixKey ?? existingSettings.deposit_pix_key ?? '',
+    deposit_pix_key_type: updates.settings.depositPixKeyType ?? existingSettings.deposit_pix_key_type ?? 'telefone',
+    deposit_pix_merchant_name: updates.settings.depositPixMerchantName ?? existingSettings.deposit_pix_merchant_name ?? '',
+    deposit_pix_merchant_city: updates.settings.depositPixMerchantCity ?? existingSettings.deposit_pix_merchant_city ?? 'BRASIL',
+    deposit_mercadopago_access_token: updates.settings.depositMercadoPagoAccessToken ?? existingSettings.deposit_mercadopago_access_token ?? '',
+    deposit_mercadopago_public_key: updates.settings.depositMercadoPagoPublicKey ?? existingSettings.deposit_mercadopago_public_key ?? '',
+    deposit_asaas_api_key: updates.settings.depositAsaasApiKey ?? existingSettings.deposit_asaas_api_key ?? '',
+    deposit_asaas_environment: updates.settings.depositAsaasEnvironment ?? existingSettings.deposit_asaas_environment ?? 'production',
+    deposit_efi_client_id: updates.settings.depositEfiClientId ?? existingSettings.deposit_efi_client_id ?? '',
+    deposit_efi_client_secret: updates.settings.depositEfiClientSecret ?? existingSettings.deposit_efi_client_secret ?? '',
+    deposit_efi_pix_key: updates.settings.depositEfiPixKey ?? existingSettings.deposit_efi_pix_key ?? '',
+    deposit_stripe_publishable_key: updates.settings.depositStripePublishableKey ?? existingSettings.deposit_stripe_publishable_key ?? '',
+    deposit_stripe_secret_key: updates.settings.depositStripeSecretKey ?? existingSettings.deposit_stripe_secret_key ?? '',
+    deposit_instructions: updates.settings.depositInstructions ?? existingSettings.deposit_instructions ?? '',
+    primary_color: updates.settings.primaryColor ?? existingSettings.primary_color ?? '#7c3aed',
+    secondary_color: updates.settings.secondaryColor ?? existingSettings.secondary_color,
+    reminder_hours_before: updates.settings.reminderHoursBefore ?? existingSettings.reminder_hours_before ?? [24, 2],
+    business_hours: updates.settings.businessHours ?? existingSettings.business_hours ?? { open: '08:00', close: '19:00' },
+    interval_minutes: updates.settings.intervalMinutes ?? existingSettings.interval_minutes ?? 15,
+    min_advance_hours: updates.settings.minAdvanceHours ?? existingSettings.min_advance_hours ?? 2,
+    work_days: updates.settings.workDays ?? existingSettings.work_days ?? ['Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'],
+    notifications: updates.settings.notifications ?? existingSettings.notifications ?? {
+      reminder24h: true,
+      reminder2h: true,
+      npsReview: true,
+      reactivationAlert: true,
+    },
+    pix_key: updates.settings.pixKey ?? existingSettings.pix_key ?? '',
+    cover_image: updates.settings.coverImage ?? existingSettings.cover_image,
+    instagram: updates.settings.instagram ?? existingSettings.instagram,
+    whatsapp: updates.settings.whatsapp ?? existingSettings.whatsapp,
+    description: updates.settings.description ?? existingSettings.description,
+    segment: updates.settings.segment ?? existingSettings.segment,
+    loyalty_config: updates.settings.loyaltyConfig ?? existingSettings.loyalty_config ?? existingSettings.loyaltyConfig,
+    loyalty_adjustments: updates.settings.loyaltyAdjustments ?? existingSettings.loyalty_adjustments ?? existingSettings.loyaltyAdjustments,
+    professional_schedules: updates.settings.professionalSchedules ?? existingSettings.professional_schedules ?? existingSettings.professionalSchedules,
+    campaigns: updates.settings.campaigns !== undefined ? updates.settings.campaigns : existingSettings.campaigns,
+    coupons: updates.settings.coupons !== undefined ? updates.settings.coupons : existingSettings.coupons,
+    subscription_plans: updates.settings.subscriptionPlans !== undefined ? updates.settings.subscriptionPlans : existingSettings.subscription_plans,
+    client_subscriptions: updates.settings.clientSubscriptions !== undefined ? updates.settings.clientSubscriptions : existingSettings.client_subscriptions,
+    afiliados_config: updates.settings.afiliadosConfig !== undefined ? updates.settings.afiliadosConfig : existingSettings.afiliados_config,
+    afiliados_list: updates.settings.afiliadosList !== undefined ? updates.settings.afiliadosList : existingSettings.afiliados_list,
+    afiliados_leads: updates.settings.afiliadosLeads !== undefined ? updates.settings.afiliadosLeads : existingSettings.afiliados_leads,
+    agente_ia_config: updates.settings.agenteIaConfig !== undefined ? updates.settings.agenteIaConfig : existingSettings.agente_ia_config,
+    chatbot_flow: updates.settings.chatbotFlow !== undefined ? updates.settings.chatbotFlow : existingSettings.chatbot_flow ?? existingSettings.chatbotFlow,
+    chatbotFlow: updates.settings.chatbotFlow !== undefined ? updates.settings.chatbotFlow : existingSettings.chatbotFlow ?? existingSettings.chatbot_flow,
+  } : undefined;
+
+  const payload: any = {};
   if (updates.name !== undefined) payload.name = updates.name;
   if (updates.slug !== undefined) payload.slug = updates.slug;
   if (updates.type !== undefined) payload.segment = updates.type;
@@ -283,25 +337,72 @@ export async function updateTenantInSupabase(id: string, updates: Partial<Tenant
   if (updates.ownerPhone !== undefined) payload.owner_phone = updates.ownerPhone;
   if (updates.address !== undefined) payload.address = updates.address;
   if (updates.logo !== undefined) payload.logo_url = updates.logo;
+  if (mergedSettings !== undefined) payload.settings = mergedSettings;
 
-  if (updates.settings) {
-    payload.settings = {
-      allow_signal_booking: updates.settings.allowSignalBooking,
-      signal_amount: updates.settings.signalAmount,
-      primary_color: updates.settings.primaryColor,
-      reminder_hours_before: updates.settings.reminderHoursBefore,
-    };
+  if (existingRow) {
+    try {
+      const { error } = await supabase
+        .from('tenants')
+        .update(payload)
+        .eq('id', id);
+
+      if (error) {
+        console.warn(`Aviso ao atualizar tenant ${id} no Supabase:`, error.message);
+      }
+    } catch (err) {
+      console.warn('Exceção ao atualizar tenant:', err);
+    }
+  } else {
+    // If row doesn't exist, insert or upsert
+    try {
+      const insertPayload = {
+        id: id,
+        name: updates.name || 'Minha Empresa',
+        slug: updates.slug || 'minha-empresa',
+        segment: updates.type || 'barbearia',
+        status: updates.status || 'ativo',
+        plan: updates.plan || 'Pro',
+        monthly_fee: updates.monthlyFee || 197,
+        owner_name: updates.ownerName || '',
+        owner_email: updates.ownerEmail || (user?.email || ''),
+        owner_phone: updates.ownerPhone || '',
+        address: updates.address || 'Endereço Comercial Principal',
+        logo_url: updates.logo || null,
+        settings: mergedSettings || {},
+        ...payload,
+      };
+
+      await supabase.from('tenants').upsert(insertPayload);
+    } catch (insertErr) {
+      console.warn('Aviso ao persistir novo tenant no Supabase:', insertErr);
+    }
   }
 
-  if (Object.keys(payload).length > 0) {
-    const { error } = await supabase
-      .from('tenants')
-      .update(payload)
-      .eq('id', id);
+  // Ensure tenant_members link exists
+  if (user?.id) {
+    try {
+      await supabase.from('tenant_members').upsert({
+        tenant_id: id,
+        user_id: user.id,
+        role: 'owner',
+      }, { onConflict: 'tenant_id,user_id' });
+    } catch (mErr) {
+      // ignore
+    }
 
-    if (error) {
-      console.error(`Erro ao atualizar tenant ${id} no Supabase:`, error);
-      throw error;
+    // Also update user metadata with customized tenant settings backup
+    try {
+      await supabase.auth.updateUser({
+        data: {
+          business_name: updates.name,
+          business_phone: updates.ownerPhone,
+          business_address: updates.address,
+          tenant_id: id,
+          tenant_settings: mergedSettings,
+        },
+      });
+    } catch (uErr) {
+      // ignore
     }
   }
 }

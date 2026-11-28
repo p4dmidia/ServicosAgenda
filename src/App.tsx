@@ -1,5 +1,5 @@
-import React, { useState, useEffect, useCallback } from 'react';
-import { ScreenType, Appointment, AppointmentStatus, Client, ServiceItem, Professional } from './types';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
+import { ScreenType, Appointment, AppointmentStatus, Client, ServiceItem, Professional, Tenant } from './types';
 import { supabase } from './lib/supabase';
 import { TenantProvider, useTenant } from './context/TenantContext';
 import { AuthProvider, useAuth } from './context/AuthContext';
@@ -13,15 +13,20 @@ import {
 import {
   fetchClientsFromSupabase,
   createClientInSupabase,
+  deleteClientInSupabase,
 } from './services/clientService';
 import {
   fetchServicesFromSupabase,
   createServiceInSupabase,
+  updateServiceInSupabase,
   deleteServiceInSupabase,
   fetchProfessionalsFromSupabase,
   createProfessionalInSupabase,
+  updateProfessionalInSupabase,
   deleteProfessionalInSupabase,
 } from './services/catalogService';
+import { fetchTenantBySlugFromSupabase } from './services/tenantService';
+import { sendZapiTextMessage } from './services/zapiService';
 import { Sidebar } from './components/Sidebar';
 import { Header } from './components/Header';
 import { DashboardView } from './components/DashboardView';
@@ -36,17 +41,20 @@ import { FidelidadeView } from './components/FidelidadeView';
 import { ClubeAssinaturaView } from './components/ClubeAssinaturaView';
 import { EstoqueView } from './components/EstoqueView';
 import { AfiliadosView } from './components/AfiliadosView';
-import { AgenteIaView } from './components/AgenteIaView';
+import { ChatbotFlowView } from './components/ChatbotFlowView';
 import { MarketingView } from './components/MarketingView';
 import { RelatoriosView } from './components/RelatoriosView';
 import { AjudaSuporteView } from './components/AjudaSuporteView';
 import { ConfiguracoesView } from './components/ConfiguracoesView';
 import { SuperAdminView } from './components/SuperAdminView';
 import { PublicBookingView } from './components/PublicBookingView';
+import { FormulariosAnamneseView } from './components/FormulariosAnamneseView';
 import { NewAppointmentModal } from './components/NewAppointmentModal';
 import { NewClientModal } from './components/NewClientModal';
 import { QuickCampaignModal } from './components/QuickCampaignModal';
 import { CommandPaletteModal } from './components/CommandPaletteModal';
+import { SaaSTrialBanner } from './components/saas/SaaSTrialBanner';
+import { SaaSPlanModal } from './components/saas/SaaSPlanModal';
 
 interface MainLayoutProps {
   screen?: ScreenType;
@@ -65,12 +73,13 @@ function MainLayout({ screen = 'visao-geral', onNavigate }: MainLayoutProps) {
   };
 
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
+  const [isSaaSPlanModalOpen, setIsSaaSPlanModalOpen] = useState(false);
   const [appointments, setAppointments] = useState<Appointment[]>([]);
   const [clients, setClients] = useState<Client[]>([]);
   const [services, setServices] = useState<ServiceItem[]>([]);
   const [professionals, setProfessionals] = useState<Professional[]>([]);
 
-  const { activeTenant } = useTenant();
+  const { activeTenant, isLoadingTenants } = useTenant();
   const { isSuperAdmin } = useAuth();
 
   // Load appointments, clients, services and professionals from Supabase when tenant changes
@@ -78,11 +87,12 @@ function MainLayout({ screen = 'visao-geral', onNavigate }: MainLayoutProps) {
     if (!activeTenant?.id) return;
 
     try {
+      const slugOrName = activeTenant.slug || activeTenant.name;
       const [remoteAppointments, remoteClients, remoteServices, remoteProfessionals] = await Promise.all([
-        fetchAppointmentsFromSupabase(activeTenant.id).catch(() => []),
-        fetchClientsFromSupabase(activeTenant.id).catch(() => []),
-        fetchServicesFromSupabase(activeTenant.id).catch(() => []),
-        fetchProfessionalsFromSupabase(activeTenant.id).catch(() => []),
+        fetchAppointmentsFromSupabase(activeTenant.id, slugOrName).catch(() => []),
+        fetchClientsFromSupabase(activeTenant.id, slugOrName).catch(() => []),
+        fetchServicesFromSupabase(activeTenant.id, slugOrName).catch(() => []),
+        fetchProfessionalsFromSupabase(activeTenant.id, slugOrName).catch(() => []),
       ]);
 
       setAppointments(remoteAppointments || []);
@@ -92,7 +102,7 @@ function MainLayout({ screen = 'visao-geral', onNavigate }: MainLayoutProps) {
     } catch (err) {
       console.warn('Erro ao carregar dados do tenant do Supabase:', err);
     }
-  }, [activeTenant?.id]);
+  }, [activeTenant?.id, activeTenant?.slug, activeTenant?.name]);
 
   useEffect(() => {
     loadTenantData();
@@ -102,34 +112,36 @@ function MainLayout({ screen = 'visao-geral', onNavigate }: MainLayoutProps) {
   useEffect(() => {
     if (!activeTenant?.id) return;
 
+    const slugOrName = activeTenant.slug || activeTenant.name;
+
     const channel = supabase
       .channel(`tenant-live-data-${activeTenant.id}`)
       .on(
         'postgres_changes',
-        { event: '*', schema: 'public', table: 'appointments', filter: `tenant_id=eq.${activeTenant.id}` },
+        { event: '*', schema: 'public', table: 'appointments' },
         () => {
-          fetchAppointmentsFromSupabase(activeTenant.id).then(setAppointments).catch(() => {});
+          fetchAppointmentsFromSupabase(activeTenant.id, slugOrName).then(setAppointments).catch(() => {});
         }
       )
       .on(
         'postgres_changes',
-        { event: '*', schema: 'public', table: 'clients', filter: `tenant_id=eq.${activeTenant.id}` },
+        { event: '*', schema: 'public', table: 'clients' },
         () => {
-          fetchClientsFromSupabase(activeTenant.id).then(setClients).catch(() => {});
+          fetchClientsFromSupabase(activeTenant.id, slugOrName).then(setClients).catch(() => {});
         }
       )
       .on(
         'postgres_changes',
-        { event: '*', schema: 'public', table: 'services', filter: `tenant_id=eq.${activeTenant.id}` },
+        { event: '*', schema: 'public', table: 'services' },
         () => {
-          fetchServicesFromSupabase(activeTenant.id).then(setServices).catch(() => {});
+          fetchServicesFromSupabase(activeTenant.id, slugOrName).then(setServices).catch(() => {});
         }
       )
       .on(
         'postgres_changes',
-        { event: '*', schema: 'public', table: 'professionals', filter: `tenant_id=eq.${activeTenant.id}` },
+        { event: '*', schema: 'public', table: 'professionals' },
         () => {
-          fetchProfessionalsFromSupabase(activeTenant.id).then(setProfessionals).catch(() => {});
+          fetchProfessionalsFromSupabase(activeTenant.id, slugOrName).then(setProfessionals).catch(() => {});
         }
       )
       .subscribe();
@@ -137,7 +149,7 @@ function MainLayout({ screen = 'visao-geral', onNavigate }: MainLayoutProps) {
     return () => {
       supabase.removeChannel(channel);
     };
-  }, [activeTenant?.id]);
+  }, [activeTenant?.id, activeTenant?.slug, activeTenant?.name]);
 
   // Modals
   const [isNewAppointmentOpen, setIsNewAppointmentOpen] = useState(false);
@@ -161,12 +173,22 @@ function MainLayout({ screen = 'visao-geral', onNavigate }: MainLayoutProps) {
     }, 3500);
   };
 
-  const handleOpenWhatsAppChat = (phone?: string, name?: string) => {
+  const handleOpenWhatsAppChat = (phone?: string, name?: string, contextText?: string) => {
+    if (phone && phone.replace(/\D/g, '').length >= 8) {
+      let cleanPhone = phone.replace(/\D/g, '');
+      if (cleanPhone.length >= 10 && !cleanPhone.startsWith('55')) {
+        cleanPhone = `55${cleanPhone}`;
+      }
+      const text = contextText || `Olá, ${name ? name.split(' ')[0] : ''}! Tudo bem? Sou da equipe da ${activeTenant?.name || 'nossa empresa'}.`;
+      window.open(`https://wa.me/${cleanPhone}?text=${encodeURIComponent(text)}`, '_blank', 'noopener,noreferrer');
+      showToast(`Abrindo conversa de ${name || 'cliente'} no WhatsApp Web`);
+      return;
+    }
     if (name) {
       setActiveChat({ phone, name });
     }
     handleScreenChange('whatsapp');
-    showToast(`Abrindo conversa de ${name || 'cliente'} no WhatsApp`);
+    showToast(`Abrindo Central do WhatsApp da empresa`);
   };
 
   const handleAddAppointment = async (newApt: Appointment) => {
@@ -186,6 +208,42 @@ function MainLayout({ screen = 'visao-geral', onNavigate }: MainLayoutProps) {
         setAppointments((prev) =>
           prev.map((apt) => (apt.id === tempId ? saved : apt))
         );
+
+        // Disparo automático de WhatsApp via Z-API
+        if (newApt.clientPhone && newApt.clientPhone.replace(/\D/g, '').length >= 8) {
+          const tenantSettings = (activeTenant.settings as any) || {};
+          const zapiConfig = {
+            instanceId: tenantSettings.zapiInstanceId,
+            token: tenantSettings.zapiToken,
+            clientToken: tenantSettings.zapiClientToken,
+          };
+
+          let dateFormatted = newApt.date || 'Hoje';
+          if (dateFormatted.includes('-')) {
+            const [y, m, d] = dateFormatted.split('-');
+            if (y && m && d) {
+              const dt = new Date(parseInt(y, 10), parseInt(m, 10) - 1, parseInt(d, 10));
+              const weekdays = ['Domingo', 'Segunda-feira', 'Terça-feira', 'Quarta-feira', 'Quinta-feira', 'Sexta-feira', 'Sábado'];
+              const weekday = weekdays[dt.getDay()] || '';
+              dateFormatted = `${d.padStart(2, '0')}/${m.padStart(2, '0')}/${y}${weekday ? ` (${weekday})` : ''}`;
+            }
+          }
+          const msg = `Olá, ${newApt.clientName.split(' ')[0]}! ✨\n\nConfirmamos seu horário na *${activeTenant.name}*:\n💇 Procedimento: *${newApt.service}*\n📅 Data: *${dateFormatted} às ${newApt.time}*\n👤 Profissional: *${newApt.professional}*\n\nQualquer dúvida, estamos à disposição!`;
+
+          sendZapiTextMessage({
+            phone: newApt.clientPhone,
+            message: msg,
+            config: zapiConfig,
+          }).then((res) => {
+            if (res.success) {
+              showToast(`Confirmação enviada via WhatsApp para ${newApt.clientName}!`);
+            } else {
+              console.log('Aviso ao disparar WhatsApp automático:', res.error);
+            }
+          }).catch((err) => {
+            console.warn('Erro ao disparar WhatsApp:', err);
+          });
+        }
       } catch (err) {
         console.error('Falha ao persistir agendamento no Supabase:', err);
       }
@@ -239,9 +297,42 @@ function MainLayout({ screen = 'visao-geral', onNavigate }: MainLayoutProps) {
         setClients((prev) =>
           prev.map((c) => (c.id === tempId ? saved : c))
         );
+
+        // Disparo de boas-vindas no WhatsApp do novo cliente
+        if (newClientData.phone && newClientData.phone.replace(/\D/g, '').length >= 8) {
+          const tenantSettings = (activeTenant.settings as any) || {};
+          const zapiConfig = {
+            instanceId: tenantSettings.zapiInstanceId,
+            token: tenantSettings.zapiToken,
+            clientToken: tenantSettings.zapiClientToken,
+          };
+          const portalUrl = `${window.location.origin}/portal/${activeTenant.slug}`;
+          const welcomeMsg = `Olá, ${newClientData.name.split(' ')[0]}! ✨\n\nSeja muito bem-vindo(a) à *${activeTenant.name}*!\n\nSeu cadastro foi realizado com sucesso. Você pode acompanhar seus agendamentos, cupons e benefícios através do nosso Portal exclusivo:\n🔗 ${portalUrl}\n\nFicamos à disposição!`;
+
+          sendZapiTextMessage({
+            phone: newClientData.phone,
+            message: welcomeMsg,
+            config: zapiConfig,
+          }).then((res) => {
+            if (res.success) {
+              showToast(`Boas-vindas enviadas no WhatsApp de ${newClientData.name}!`);
+            }
+          }).catch(() => {});
+        }
       } catch (err) {
         console.error('Falha ao salvar cliente no Supabase:', err);
       }
+    }
+  };
+
+  const handleDeleteClient = async (id: string) => {
+    try {
+      await deleteClientInSupabase(id);
+      setClients((prev) => prev.filter((c) => c.id !== id));
+      showToast('Cliente excluído com sucesso!');
+    } catch (err) {
+      console.warn('Erro ao excluir cliente:', err);
+      showToast('Erro ao excluir cliente.');
     }
   };
 
@@ -249,10 +340,22 @@ function MainLayout({ screen = 'visao-geral', onNavigate }: MainLayoutProps) {
     if (!activeTenant?.id) return;
     const created = await createProfessionalInSupabase(activeTenant.id, prof);
     setProfessionals((prev) => [...prev, created]);
+    if (activeTenant.slug) {
+      try {
+        const key = `saas_profs_tenant-${activeTenant.slug.toLowerCase()}`;
+        const existing = JSON.parse(localStorage.getItem(key) || '[]');
+        localStorage.setItem(key, JSON.stringify([...existing, created]));
+      } catch (e) {}
+    }
+  };
+
+  const handleUpdateProfessional = async (id: string, prof: { name?: string; role?: string; phone?: string; email?: string; colorClass?: string; photo?: string }) => {
+    const updated = await updateProfessionalInSupabase(id, prof, activeTenant?.id);
+    setProfessionals((prev) => prev.map((p) => (p.id === id ? updated : p)));
   };
 
   const handleDeleteProfessional = async (id: string) => {
-    await deleteProfessionalInSupabase(id);
+    await deleteProfessionalInSupabase(id, activeTenant?.id);
     setProfessionals((prev) => prev.filter((p) => p.id !== id));
   };
 
@@ -260,10 +363,22 @@ function MainLayout({ screen = 'visao-geral', onNavigate }: MainLayoutProps) {
     if (!activeTenant?.id) return;
     const created = await createServiceInSupabase(activeTenant.id, service);
     setServices((prev) => [...prev, created]);
+    if (activeTenant.slug) {
+      try {
+        const key = `saas_services_tenant-${activeTenant.slug.toLowerCase()}`;
+        const existing = JSON.parse(localStorage.getItem(key) || '[]');
+        localStorage.setItem(key, JSON.stringify([...existing, created]));
+      } catch (e) {}
+    }
+  };
+
+  const handleUpdateService = async (id: string, service: Partial<Omit<ServiceItem, 'id' | 'tenantId'>>) => {
+    const updated = await updateServiceInSupabase(id, service, activeTenant?.id);
+    setServices((prev) => prev.map((s) => (s.id === id ? updated : s)));
   };
 
   const handleDeleteService = async (id: string) => {
-    await deleteServiceInSupabase(id);
+    await deleteServiceInSupabase(id, activeTenant?.id);
     setServices((prev) => prev.filter((s) => s.id !== id));
   };
 
@@ -302,8 +417,35 @@ function MainLayout({ screen = 'visao-geral', onNavigate }: MainLayoutProps) {
           onNavigate={(s) => handleScreenChange(s)}
         />
 
+        {/* 7-Day SaaS Trial / Subscription Banner */}
+        <div className="pt-16">
+          <SaaSTrialBanner onOpenUpgradeModal={() => setIsSaaSPlanModalOpen(true)} />
+        </div>
+
         {/* Dynamic Screen Content */}
-        <main className="flex-1 px-4 sm:px-6 md:px-8 pt-20 pb-8 max-w-7xl w-full mx-auto">
+        <main className="flex-1 px-4 sm:px-6 md:px-8 pt-4 pb-8 max-w-7xl w-full mx-auto">
+          {!activeTenant && currentScreen !== 'super-admin' ? (
+            isLoadingTenants ? (
+              <div className="min-h-[360px] flex flex-col items-center justify-center p-6 text-center">
+                <div className="w-12 h-12 rounded-2xl bg-[#7c3aed] flex items-center justify-center text-white shadow-lg mb-3 animate-pulse">
+                  <span className="material-symbols-outlined animate-spin text-2xl">sync</span>
+                </div>
+                <p className="text-sm font-semibold text-[#131b2e]">Carregando dados da empresa...</p>
+                <p className="text-xs text-[#7b7487] mt-1">Sincronizando sua conta com o Supabase.</p>
+              </div>
+            ) : (
+              <div className="min-h-[360px] flex flex-col items-center justify-center p-6 text-center bg-white rounded-2xl border border-[#eaedff] shadow-xs mt-4">
+                <div className="w-14 h-14 rounded-2xl bg-purple-50 text-[#7c3aed] flex items-center justify-center mb-3">
+                  <span className="material-symbols-outlined text-3xl">storefront</span>
+                </div>
+                <h2 className="text-lg font-bold text-[#131b2e]">Nenhuma empresa ativa encontrada</h2>
+                <p className="text-xs sm:text-sm text-[#7b7487] max-w-md mt-1">
+                  Não foi possível localizar um estabelecimento vinculado à sua sessão atual.
+                </p>
+              </div>
+            )
+          ) : (
+          <>
           {currentScreen === 'visao-geral' && (
             <DashboardView
               appointments={appointments}
@@ -353,6 +495,7 @@ function MainLayout({ screen = 'visao-geral', onNavigate }: MainLayoutProps) {
               onOpenNewClient={() => setIsNewClientOpen(true)}
               onOpenNewAppointment={() => setIsNewAppointmentOpen(true)}
               onOpenCampaign={() => setIsCampaignOpen(true)}
+              onDeleteClient={handleDeleteClient}
               onTriggerToast={showToast}
               onOpenWhatsAppChat={handleOpenWhatsAppChat}
             />
@@ -361,7 +504,10 @@ function MainLayout({ screen = 'visao-geral', onNavigate }: MainLayoutProps) {
           {currentScreen === 'profissionais' && (
             <ProfissionaisView
               professionals={professionals}
+              appointments={appointments}
+              onNavigate={handleScreenChange}
               onAddProfessional={handleAddProfessional}
+              onUpdateProfessional={handleUpdateProfessional}
               onDeleteProfessional={handleDeleteProfessional}
               onTriggerToast={showToast}
               onOpenNewAppointment={() => setIsNewAppointmentOpen(true)}
@@ -372,14 +518,26 @@ function MainLayout({ screen = 'visao-geral', onNavigate }: MainLayoutProps) {
             <ServicosView
               services={services}
               onAddService={handleAddService}
+              onUpdateService={handleUpdateService}
               onDeleteService={handleDeleteService}
               onOpenNewAppointment={() => setIsNewAppointmentOpen(true)}
               onTriggerToast={showToast}
             />
           )}
 
+          {currentScreen === 'formularios' && (
+            <FormulariosAnamneseView
+              services={services}
+              clients={clients}
+              appointments={appointments}
+              onTriggerToast={showToast}
+            />
+          )}
+
           {currentScreen === 'whatsapp' && (
             <WhatsAppView
+              clients={clients}
+              appointments={appointments}
               onTriggerToast={showToast}
               activeChatPhone={activeChat.phone}
               activeChatName={activeChat.name}
@@ -387,7 +545,7 @@ function MainLayout({ screen = 'visao-geral', onNavigate }: MainLayoutProps) {
           )}
 
           {currentScreen === 'agente-ia' && (
-            <AgenteIaView
+            <ChatbotFlowView
               onTriggerToast={showToast}
               onAddAppointment={handleAddAppointment}
             />
@@ -457,7 +615,13 @@ function MainLayout({ screen = 'visao-geral', onNavigate }: MainLayoutProps) {
           )}
 
           {currentScreen === 'relatorios' && (
-            <RelatoriosView onTriggerToast={showToast} />
+            <RelatoriosView
+              appointments={appointments}
+              services={services}
+              professionals={professionals}
+              clients={clients}
+              onTriggerToast={showToast}
+            />
           )}
 
           {currentScreen === 'super-admin' && isSuperAdmin && (
@@ -476,6 +640,8 @@ function MainLayout({ screen = 'visao-geral', onNavigate }: MainLayoutProps) {
 
           {currentScreen === 'configuracoes' && (
             <ConfiguracoesView onTriggerToast={showToast} />
+          )}
+          </>
           )}
         </main>
       </div>
@@ -527,10 +693,20 @@ function MainLayout({ screen = 'visao-geral', onNavigate }: MainLayoutProps) {
         onOpenNewClient={() => setIsNewClientOpen(true)}
         onOpenCampaign={() => setIsCampaignOpen(true)}
         onTriggerToast={showToast}
+        clients={clients}
+        services={services}
+      />
+
+      {/* Modal de Planos & Assinatura SaaS */}
+      <SaaSPlanModal
+        isOpen={isSaaSPlanModalOpen}
+        onClose={() => setIsSaaSPlanModalOpen(false)}
+        onTriggerToast={showToast}
       />
     </div>
   );
 }
+
 
 import { BrowserRouter, Routes, Route, Navigate, useNavigate, useLocation, useParams } from 'react-router-dom';
 import { RoleRedirect } from './routes/RoleRedirect';
@@ -542,23 +718,121 @@ import { LandingPageView } from './components/landing/LandingPageView';
 
 function PublicBookingWrapper() {
   const { slug } = useParams<{ slug: string }>();
-  const { tenants, switchTenant } = useTenant();
+  const { tenants } = useTenant();
+  const [resolvedTenant, setResolvedTenant] = useState<Tenant | null>(null);
+  const [services, setServices] = useState<ServiceItem[]>([]);
+  const [professionals, setProfessionals] = useState<Professional[]>([]);
+  const [bookingAppointments, setBookingAppointments] = useState<Appointment[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
+
+  // Armazena o slug carregado para evitar recarregar ao mudar de aba ou perder foco
+  const loadedSlugRef = useRef<string | null>(null);
 
   useEffect(() => {
-    if (slug) {
-      const match = tenants.find((t) => t.slug === slug);
-      if (match) {
-        switchTenant(match.id);
+    let isMounted = true;
+
+    // Se já carregamos este slug com sucesso, não recarregue nem resete a tela
+    if (loadedSlugRef.current === slug && resolvedTenant) {
+      return;
+    }
+
+    async function loadTenantAndCatalog() {
+      if (!slug) {
+        setIsLoading(false);
+        return;
+      }
+
+      // Só exibe tela de carregamento se for a primeira vez abrindo este slug
+      if (loadedSlugRef.current !== slug) {
+        setIsLoading(true);
+      }
+
+      try {
+        // 1. First check if it matches in loaded tenants
+        let targetTenant =
+          tenants.find(
+            (t) =>
+              t.slug?.toLowerCase() === slug.toLowerCase() ||
+              slug.toLowerCase().startsWith(t.slug?.toLowerCase() || '')
+          ) || null;
+
+        // 2. If not found in loaded tenants, query Supabase / storage by slug
+        if (!targetTenant) {
+          targetTenant = await fetchTenantBySlugFromSupabase(slug);
+        }
+
+        if (targetTenant && isMounted) {
+          setResolvedTenant(targetTenant);
+          loadedSlugRef.current = slug;
+
+          // Fetch services, professionals and appointments for this specific tenant
+          const [srvs, profs, apts] = await Promise.all([
+            fetchServicesFromSupabase(targetTenant.id, targetTenant.slug || targetTenant.name).catch(() => []),
+            fetchProfessionalsFromSupabase(targetTenant.id, targetTenant.slug || targetTenant.name).catch(() => []),
+            fetchAppointmentsFromSupabase(targetTenant.id, targetTenant.slug || targetTenant.name).catch(() => []),
+          ]);
+
+          if (isMounted) {
+            setServices(srvs || []);
+            setProfessionals(profs || []);
+            setBookingAppointments(apts || []);
+          }
+        }
+      } catch (err) {
+        console.warn('Erro ao carregar tenant para agendamento público:', err);
+      } finally {
+        if (isMounted) setIsLoading(false);
       }
     }
-  }, [slug, tenants, switchTenant]);
+
+    loadTenantAndCatalog();
+
+    return () => {
+      isMounted = false;
+    };
+  }, [slug]);
+
+  if (isLoading) {
+    return (
+      <div className="min-h-screen bg-[#f8fafc] flex flex-col items-center justify-center p-4">
+        <div className="w-12 h-12 rounded-2xl bg-[#7c3aed] flex items-center justify-center text-white text-lg font-bold shadow-lg mb-3 animate-pulse">
+          <span className="material-symbols-outlined animate-spin text-2xl">sync</span>
+        </div>
+        <p className="text-sm font-semibold text-[#131b2e]">Carregando agendamento online...</p>
+      </div>
+    );
+  }
+
+  if (!resolvedTenant) {
+    return (
+      <div className="min-h-screen bg-[#f8fafc] flex flex-col items-center justify-center p-4 text-center">
+        <div className="w-16 h-16 rounded-3xl bg-rose-50 text-rose-600 flex items-center justify-center text-3xl mb-4 shadow-sm">
+          <span className="material-symbols-outlined text-[2rem]">domain_disabled</span>
+        </div>
+        <h2 className="text-xl font-black text-[#131b2e] mb-1">Empresa não encontrada</h2>
+        <p className="text-xs text-[#7b7487] max-w-sm mb-6">
+          O link de agendamento online que você acessou ({slug}) não está disponível ou foi desativado.
+        </p>
+        <a
+          href="/landing"
+          className="px-5 py-2.5 rounded-xl bg-[#7c3aed] text-white text-xs font-bold hover:bg-[#6b2fd8] transition-all shadow-sm"
+        >
+          Voltar à Página Inicial
+        </a>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-[#f8fafc] py-6 px-3">
       <PublicBookingView
+        tenant={resolvedTenant}
+        services={services}
+        professionals={professionals}
+        appointments={bookingAppointments}
         isPublic={true}
         initialViewMode="preview-cliente"
-        onAddAppointment={() => {}}
+        onAddAppointment={(newApt) => setBookingAppointments((prev) => [...prev, newApt])}
         onTriggerToast={() => {}}
       />
     </div>

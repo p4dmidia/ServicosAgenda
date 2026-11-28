@@ -1,9 +1,17 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect, useCallback } from 'react';
 import { useTenant } from '../context/TenantContext';
-import { ProductItem, StockMovement, Service, Professional, Appointment } from '../types';
+import { ProductItem, StockMovement, ServiceItem, Professional, Appointment } from '../types';
+import {
+  fetchStockProductsFromSupabase,
+  fetchStockMovementsFromSupabase,
+  createStockProductInSupabase,
+  updateStockProductInSupabase,
+  deleteStockProductInSupabase,
+  recordStockMovementInSupabase,
+} from '../services/stockService';
 
 interface EstoqueViewProps {
-  services?: Service[];
+  services?: ServiceItem[];
   professionals?: Professional[];
   appointments?: Appointment[];
   onTriggerToast: (msg: string) => void;
@@ -20,211 +28,23 @@ export const EstoqueView: React.FC<EstoqueViewProps> = ({
   const [filterCategory, setFilterCategory] = useState<string>('todas');
   const [onlyLowStock, setOnlyLowStock] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
+  const [movementFilterType, setMovementFilterType] = useState<string>('todas');
 
-  // Initial stock tailored dynamically to tenant segment
-  const defaultProducts = useMemo<ProductItem[]>(() => {
-    const isBarbearia = activeTenant?.type === 'barbearia';
-    if (isBarbearia) {
-      return [
-        {
-          id: `prod-barb-1-${activeTenant.id}`,
-          sku: 'SKU-POM-MAT',
-          name: 'Pomada Modeladora Efeito Matte 80g',
-          category: 'Pomadas & Ceras',
-          costPrice: 22.0,
-          salePrice: 65.0,
-          stockQuantity: 3,
-          minStockAlert: 8,
-          unit: 'un',
-          supplier: 'Barber Premium Co.',
-          lastRestocked: '10/08/2026',
-        },
-        {
-          id: `prod-barb-2-${activeTenant.id}`,
-          sku: 'SKU-SHP-BAR',
-          name: 'Shampoo & Balm para Barba 200ml',
-          category: 'Home Care',
-          costPrice: 28.0,
-          salePrice: 75.0,
-          stockQuantity: 15,
-          minStockAlert: 5,
-          unit: 'un',
-          supplier: 'Barber Premium Co.',
-          lastRestocked: '01/09/2026',
-        },
-        {
-          id: `prod-barb-3-${activeTenant.id}`,
-          sku: 'SKU-OIL-BAR',
-          name: 'Óleo Hidratante para Barba 30ml',
-          category: 'Home Care',
-          costPrice: 18.0,
-          salePrice: 55.0,
-          stockQuantity: 10,
-          minStockAlert: 4,
-          unit: 'un',
-          supplier: 'Beard Brothers Labs',
-          lastRestocked: '20/08/2026',
-        },
-        {
-          id: `prod-barb-4-${activeTenant.id}`,
-          sku: 'SKU-LAM-PLA',
-          name: 'Caixa Lâminas de Barbear Platinum (100un)',
-          category: 'Insumos Clínicos',
-          costPrice: 35.0,
-          salePrice: 35.0,
-          stockQuantity: 2,
-          minStockAlert: 5,
-          unit: 'kit',
-          supplier: 'Distribuidora Central Barber',
-          lastRestocked: '15/08/2026',
-        },
-        {
-          id: `prod-barb-5-${activeTenant.id}`,
-          sku: 'SKU-LOC-POS',
-          name: 'Loção Pós-Barba Refrescante Mentolada 150ml',
-          category: 'Pomadas & Ceras',
-          costPrice: 20.0,
-          salePrice: 50.0,
-          stockQuantity: 12,
-          minStockAlert: 6,
-          unit: 'un',
-          supplier: 'Barber Premium Co.',
-          lastRestocked: '28/08/2026',
-        },
-        {
-          id: `prod-barb-6-${activeTenant.id}`,
-          sku: 'SKU-TOA-DES',
-          name: 'Toalhas Descartáveis Barboterapia (50un)',
-          category: 'Insumos Clínicos',
-          costPrice: 29.0,
-          salePrice: 29.0,
-          stockQuantity: 4,
-          minStockAlert: 6,
-          unit: 'kit',
-          supplier: 'Higiene & Cia',
-          lastRestocked: '02/09/2026',
-        },
-      ];
-    } else {
-      return [
-        {
-          id: `prod-cln-1-${activeTenant.id}`,
-          sku: 'SKU-BTX-100',
-          name: 'Toxina Botulínica 100U (Frasco)',
-          category: 'Insumos Clínicos',
-          costPrice: 420.0,
-          salePrice: 1100.0,
-          stockQuantity: 4,
-          minStockAlert: 5,
-          unit: 'un',
-          supplier: 'Allergan Farmacêutica',
-          lastRestocked: '25/08/2026',
-        },
-        {
-          id: `prod-cln-2-${activeTenant.id}`,
-          sku: 'SKU-ACD-HIA',
-          name: 'Ácido Hialurônico 1ml Reticulado',
-          category: 'Insumos Clínicos',
-          costPrice: 280.0,
-          salePrice: 850.0,
-          stockQuantity: 12,
-          minStockAlert: 6,
-          unit: 'un',
-          supplier: 'Galderma Brasil',
-          lastRestocked: '28/08/2026',
-        },
-        {
-          id: `prod-cln-3-${activeTenant.id}`,
-          sku: 'SKU-SER-VITC',
-          name: 'Sérum Facial Vitamina C 15% 30ml',
-          category: 'Home Care',
-          costPrice: 45.0,
-          salePrice: 130.0,
-          stockQuantity: 2,
-          minStockAlert: 6,
-          unit: 'un',
-          supplier: 'Dermocosméticos Vita',
-          lastRestocked: '15/08/2026',
-        },
-        {
-          id: `prod-cln-4-${activeTenant.id}`,
-          sku: 'SKU-LUV-NIT',
-          name: 'Caixa Luvas Nitrílicas Pretas Tam M (100un)',
-          category: 'Insumos Clínicos',
-          costPrice: 38.0,
-          salePrice: 38.0,
-          stockQuantity: 18,
-          minStockAlert: 8,
-          unit: 'kit',
-          supplier: 'Dental Cremer',
-          lastRestocked: '02/09/2026',
-        },
-        {
-          id: `prod-cln-5-${activeTenant.id}`,
-          sku: 'SKU-ANE-TOP',
-          name: 'Anestésico Tópico Dermocosmético 30g',
-          category: 'Insumos Clínicos',
-          costPrice: 65.0,
-          salePrice: 65.0,
-          stockQuantity: 3,
-          minStockAlert: 5,
-          unit: 'un',
-          supplier: 'Farmácia Magistral',
-          lastRestocked: '10/08/2026',
-        },
-      ];
-    }
-  }, [activeTenant?.type, activeTenant?.id]);
-
-  const [products, setProducts] = useState<ProductItem[]>(defaultProducts);
-
-  // Dynamic stock movements linked to real professionals and appointments
-  const [movements, setMovements] = useState<StockMovement[]>(() => {
-    const operatorName = professionals[0]?.name || 'Operador da Loja';
-    const firstProduct = defaultProducts[0];
-    const secondProduct = defaultProducts[1] || defaultProducts[0];
-
-    return [
-      {
-        id: `mov-1-${activeTenant.id}`,
-        productId: firstProduct.id,
-        productName: firstProduct.name,
-        type: 'SAIDA_USO_INTERNO',
-        quantity: 1,
-        unitCost: firstProduct.costPrice,
-        reason: `Uso no atendimento de rotina`,
-        date: 'Hoje, 10:20',
-        operator: operatorName,
-      },
-      {
-        id: `mov-2-${activeTenant.id}`,
-        productId: secondProduct.id,
-        productName: secondProduct.name,
-        type: 'SAIDA_VENDA',
-        quantity: 1,
-        unitCost: secondProduct.costPrice,
-        reason: 'Venda direta no balcão',
-        date: 'Ontem, 17:30',
-        operator: 'Balcão Recepção',
-      },
-      {
-        id: `mov-3-${activeTenant.id}`,
-        productId: firstProduct.id,
-        productName: firstProduct.name,
-        type: 'ENTRADA',
-        quantity: 5,
-        unitCost: firstProduct.costPrice,
-        reason: 'Reposição de estoque semanal',
-        date: 'Esta semana',
-        operator: 'Gerência Operacional',
-      },
-    ];
-  });
+  // Estados de dados reais do banco
+  const [products, setProducts] = useState<ProductItem[]>([]);
+  const [movements, setMovements] = useState<StockMovement[]>([]);
+  const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
 
   // Modais
   const [isNewProductModalOpen, setIsNewProductModalOpen] = useState(false);
+  const [isEditProductModalOpen, setIsEditProductModalOpen] = useState(false);
   const [isMovementModalOpen, setIsMovementModalOpen] = useState(false);
+  const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
+
   const [selectedProductForMov, setSelectedProductForMov] = useState<ProductItem | null>(null);
+  const [productToEdit, setProductToEdit] = useState<ProductItem | null>(null);
+  const [productToDelete, setProductToDelete] = useState<ProductItem | null>(null);
 
   // Form Novo Produto
   const [formSku, setFormSku] = useState('');
@@ -241,15 +61,44 @@ export const EstoqueView: React.FC<EstoqueViewProps> = ({
   const [movType, setMovType] = useState<StockMovement['type']>('ENTRADA');
   const [movQty, setMovQty] = useState('1');
   const [movReason, setMovReason] = useState('Compra de reposição / estoque');
-  const [movOperator, setMovOperator] = useState(professionals[0]?.name || 'Operador da Loja');
+  const [movOperator, setMovOperator] = useState('');
+
+  // Carregar dados reais do Supabase
+  const loadStockData = useCallback(async () => {
+    if (!activeTenant?.id) return;
+    setIsLoading(true);
+    try {
+      const prodsData = await fetchStockProductsFromSupabase(activeTenant.id, activeTenant.type);
+      setProducts(prodsData);
+      
+      const movsData = await fetchStockMovementsFromSupabase(activeTenant.id, prodsData);
+      setMovements(movsData);
+    } catch (err: any) {
+      console.error('Erro ao carregar estoque do Supabase:', err);
+      onTriggerToast('Erro ao sincronizar estoque com o banco de dados.');
+    } finally {
+      setIsLoading(false);
+    }
+  }, [activeTenant?.id, activeTenant?.type, onTriggerToast]);
+
+  useEffect(() => {
+    loadStockData();
+  }, [loadStockData]);
+
+  // Atualiza operador padrão caso a lista de profissionais mude
+  useEffect(() => {
+    if (professionals.length > 0 && !movOperator) {
+      setMovOperator(professionals[0].name);
+    }
+  }, [professionals, movOperator]);
 
   // Cálculos de KPIs
   const totalCostValue = useMemo(() => {
-    return products.reduce((acc, p) => acc + p.costPrice * p.stockQuantity, 0);
+    return products.reduce((acc, p) => acc + (p.costPrice || 0) * (p.stockQuantity || 0), 0);
   }, [products]);
 
   const totalSaleValue = useMemo(() => {
-    return products.reduce((acc, p) => acc + p.salePrice * p.stockQuantity, 0);
+    return products.reduce((acc, p) => acc + (p.salePrice || 0) * (p.stockQuantity || 0), 0);
   }, [products]);
 
   const lowStockProducts = useMemo(() => {
@@ -260,98 +109,277 @@ export const EstoqueView: React.FC<EstoqueViewProps> = ({
     ? Math.round(((totalSaleValue - totalCostValue) / totalSaleValue) * 100)
     : 0;
 
-  const filteredProducts = products.filter((p) => {
-    const matchesSearch =
-      p.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      p.sku.toLowerCase().includes(searchTerm.toLowerCase());
-    const matchesCategory =
-      filterCategory === 'todas' || p.category.toLowerCase() === filterCategory.toLowerCase();
-    const matchesLowStock = !onlyLowStock || p.stockQuantity <= p.minStockAlert;
+  const categories = useMemo(() => {
+    const set = new Set<string>();
+    products.forEach((p) => {
+      if (p.category) set.add(p.category);
+    });
+    return Array.from(set);
+  }, [products]);
 
-    return matchesSearch && matchesCategory && matchesLowStock;
-  });
+  const filteredProducts = useMemo(() => {
+    return products.filter((p) => {
+      const matchesSearch =
+        p.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
+        (p.sku && p.sku.toLowerCase().includes(searchTerm.toLowerCase())) ||
+        (p.supplier && p.supplier.toLowerCase().includes(searchTerm.toLowerCase()));
+      const matchesCategory =
+        filterCategory === 'todas' || p.category.toLowerCase() === filterCategory.toLowerCase();
+      const matchesLowStock = !onlyLowStock || p.stockQuantity <= p.minStockAlert;
 
-  const handleCreateProduct = (e: React.FormEvent) => {
+      return matchesSearch && matchesCategory && matchesLowStock;
+    });
+  }, [products, searchTerm, filterCategory, onlyLowStock]);
+
+  const filteredMovements = useMemo(() => {
+    return movements.filter((m) => {
+      const matchesType =
+        movementFilterType === 'todas' ||
+        (movementFilterType === 'entradas' && m.type === 'ENTRADA') ||
+        (movementFilterType === 'saidas' && m.type.startsWith('SAIDA')) ||
+        (movementFilterType === 'ajustes' && m.type.includes('AJUSTE'));
+      
+      const matchesSearch =
+        m.productName.toLowerCase().includes(searchTerm.toLowerCase()) ||
+        m.reason.toLowerCase().includes(searchTerm.toLowerCase()) ||
+        m.operator.toLowerCase().includes(searchTerm.toLowerCase());
+
+      return matchesType && matchesSearch;
+    });
+  }, [movements, movementFilterType, searchTerm]);
+
+  // CRIAR PRODUTO NO SUPABASE
+  const handleCreateProduct = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!formName || !formCost || !formSale) {
       onTriggerToast('Preencha os campos obrigatórios do produto.');
       return;
     }
 
-    const newProd: ProductItem = {
-      id: `prod-${Date.now()}`,
-      sku: formSku || `SKU-${Math.floor(1000 + Math.random() * 9000)}`,
-      name: formName,
-      category: formCategory,
-      costPrice: parseFloat(formCost),
-      salePrice: parseFloat(formSale),
-      stockQuantity: parseInt(formStock) || 0,
-      minStockAlert: parseInt(formMinStock) || 5,
-      unit: formUnit,
-      supplier: formSupplier || 'Fornecedor Cadastrado',
-      lastRestocked: 'Hoje',
-    };
+    if (!activeTenant?.id) return;
+    setIsSubmitting(true);
+    try {
+      const createdProd = await createStockProductInSupabase(activeTenant.id, {
+        sku: formSku || `SKU-${Math.floor(1000 + Math.random() * 9000)}`,
+        name: formName,
+        category: formCategory,
+        costPrice: parseFloat(formCost) || 0,
+        salePrice: parseFloat(formSale) || 0,
+        stockQuantity: parseInt(formStock, 10) || 0,
+        minStockAlert: parseInt(formMinStock, 10) || 5,
+        unit: formUnit,
+        supplier: formSupplier || undefined,
+      });
 
-    setProducts((prev) => [newProd, ...prev]);
-    setIsNewProductModalOpen(false);
-    setFormSku('');
-    setFormName('');
-    setFormCost('');
-    setFormSale('');
-    setFormStock('');
-    onTriggerToast(`Produto "${newProd.name}" cadastrado no estoque da ${activeTenant.name}!`);
+      setProducts((prev) => [createdProd, ...prev]);
+      setIsNewProductModalOpen(false);
+      setFormSku('');
+      setFormName('');
+      setFormCost('');
+      setFormSale('');
+      setFormStock('');
+      setFormSupplier('');
+      onTriggerToast(`Produto "${createdProd.name}" salvo com sucesso no banco de dados!`);
+      
+      // Recarrega movimentações
+      const updatedMovs = await fetchStockMovementsFromSupabase(activeTenant.id);
+      setMovements(updatedMovs);
+    } catch (err: any) {
+      console.error('Erro ao salvar produto no Supabase:', err);
+      onTriggerToast('Falha ao salvar produto no banco de dados.');
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
-  const handleSaveMovement = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!selectedProductForMov) return;
+  // EDITAR PRODUTO NO SUPABASE
+  const handleOpenEditModal = (p: ProductItem) => {
+    setProductToEdit(p);
+    setFormSku(p.sku);
+    setFormName(p.name);
+    setFormCategory(p.category);
+    setFormCost(p.costPrice.toString());
+    setFormSale(p.salePrice.toString());
+    setFormStock(p.stockQuantity.toString());
+    setFormMinStock(p.minStockAlert.toString());
+    setFormUnit(p.unit);
+    setFormSupplier(p.supplier || '');
+    setIsEditProductModalOpen(true);
+  };
 
-    const qty = parseInt(movQty) || 0;
+  const handleUpdateProduct = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!productToEdit || !activeTenant?.id) return;
+
+    setIsSubmitting(true);
+    try {
+      const updates = {
+        sku: formSku,
+        name: formName,
+        category: formCategory,
+        costPrice: parseFloat(formCost) || 0,
+        salePrice: parseFloat(formSale) || 0,
+        stockQuantity: parseInt(formStock, 10) || 0,
+        minStockAlert: parseInt(formMinStock, 10) || 5,
+        unit: formUnit,
+        supplier: formSupplier || '',
+      };
+
+      await updateStockProductInSupabase(productToEdit.id, activeTenant.id, updates);
+
+      setProducts((prev) =>
+        prev.map((p) => (p.id === productToEdit.id ? { ...p, ...updates } : p))
+      );
+      setIsEditProductModalOpen(false);
+      setProductToEdit(null);
+      onTriggerToast(`Produto "${updates.name}" atualizado no banco de dados!`);
+    } catch (err) {
+      console.error('Erro ao atualizar produto no Supabase:', err);
+      onTriggerToast('Erro ao atualizar produto no banco.');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  // EXCLUIR PRODUTO NO SUPABASE
+  const handleConfirmDelete = async () => {
+    if (!productToDelete || !activeTenant?.id) return;
+    setIsSubmitting(true);
+    try {
+      await deleteStockProductInSupabase(productToDelete.id, activeTenant.id);
+      setProducts((prev) => prev.filter((p) => p.id !== productToDelete.id));
+      setIsDeleteModalOpen(false);
+      onTriggerToast(`Produto "${productToDelete.name}" removido do banco de dados.`);
+      setProductToDelete(null);
+    } catch (err) {
+      console.error('Erro ao excluir produto no Supabase:', err);
+      onTriggerToast('Erro ao excluir produto do banco.');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  // REGISTRAR MOVIMENTAÇÃO DE ESTOQUE NO SUPABASE
+  const handleSaveMovement = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedProductForMov || !activeTenant?.id) return;
+
+    const qty = parseInt(movQty, 10) || 0;
     if (qty <= 0) {
-      onTriggerToast('Quantidade deve ser maior que zero!');
+      onTriggerToast('A quantidade deve ser maior que zero!');
       return;
     }
 
     const isExit = movType.startsWith('SAIDA');
     if (isExit && qty > selectedProductForMov.stockQuantity) {
-      onTriggerToast('Quantidade solicitada excede o estoque disponível!');
+      onTriggerToast('A quantidade solicitada excede o estoque disponível!');
       return;
     }
 
-    const delta = isExit ? -qty : qty;
+    setIsSubmitting(true);
+    try {
+      const recordedMovement = await recordStockMovementInSupabase(activeTenant.id, {
+        productId: selectedProductForMov.id,
+        productName: selectedProductForMov.name,
+        type: movType,
+        quantity: qty,
+        unitCost: selectedProductForMov.costPrice,
+        reason: movReason || (isExit ? 'Saída de estoque' : 'Entrada de reposição'),
+        operatorName: movOperator || (professionals[0]?.name || 'Operador da Loja'),
+        currentStock: selectedProductForMov.stockQuantity,
+      });
 
-    // Atualiza produto
-    setProducts((prev) =>
-      prev.map((p) => {
-        if (p.id === selectedProductForMov.id) {
-          return {
-            ...p,
-            stockQuantity: Math.max(0, p.stockQuantity + delta),
-            lastRestocked: !isExit ? 'Hoje' : p.lastRestocked,
-          };
-        }
-        return p;
-      })
-    );
+      // Atualiza estado local
+      const delta = isExit ? -qty : qty;
+      setProducts((prev) =>
+        prev.map((p) => {
+          if (p.id === selectedProductForMov.id) {
+            return {
+              ...p,
+              stockQuantity: Math.max(0, p.stockQuantity + delta),
+              lastRestocked: 'Hoje, Agora',
+            };
+          }
+          return p;
+        })
+      );
 
-    // Registra movimentação
-    const newMovement: StockMovement = {
-      id: `mov-${Date.now()}`,
-      productId: selectedProductForMov.id,
-      productName: selectedProductForMov.name,
-      type: movType,
-      quantity: qty,
-      unitCost: selectedProductForMov.costPrice,
-      reason: movReason || (isExit ? 'Saída de estoque' : 'Entrada de mercadorias'),
-      date: 'Agora',
-      operator: movOperator || professionals[0]?.name || 'Operador',
-    };
+      setMovements((prev) => [recordedMovement, ...prev]);
+      setIsMovementModalOpen(false);
+      onTriggerToast(
+        `${isExit ? 'Saída' : 'Entrada'} de ${qty} ${selectedProductForMov.unit} de "${selectedProductForMov.name}" gravada no banco!`
+      );
+    } catch (err) {
+      console.error('Erro ao registrar movimentação no Supabase:', err);
+      onTriggerToast('Erro ao salvar movimentação no banco de dados.');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
 
-    setMovements((prev) => [newMovement, ...prev]);
-    setIsMovementModalOpen(false);
-    onTriggerToast(
-      `${isExit ? 'Saída' : 'Entrada'} de ${qty} ${selectedProductForMov.unit} de ${selectedProductForMov.name} efetuada!`
-    );
+  // Movimentação Rápida (+1 ou -1)
+  const handleQuickAdjust = async (product: ProductItem, delta: number, reasonText: string) => {
+    if (!activeTenant?.id) return;
+    const isExit = delta < 0;
+    const qty = Math.abs(delta);
+
+    if (isExit && product.stockQuantity < qty) {
+      onTriggerToast('Estoque insuficiente para saída!');
+      return;
+    }
+
+    try {
+      const type: StockMovement['type'] = isExit ? 'SAIDA_USO_INTERNO' : 'ENTRADA';
+      const recorded = await recordStockMovementInSupabase(activeTenant.id, {
+        productId: product.id,
+        productName: product.name,
+        type,
+        quantity: qty,
+        unitCost: product.costPrice,
+        reason: reasonText,
+        operatorName: professionals[0]?.name || 'Operador',
+        currentStock: product.stockQuantity,
+      });
+
+      setProducts((prev) =>
+        prev.map((p) => (p.id === product.id ? { ...p, stockQuantity: Math.max(0, p.stockQuantity + delta), lastRestocked: 'Hoje, Agora' } : p))
+      );
+      setMovements((prev) => [recorded, ...prev]);
+      onTriggerToast(`${delta > 0 ? '+1 Entrada' : '-1 Saída'} em "${product.name}" registrada!`);
+    } catch {
+      onTriggerToast('Erro ao salvar ajuste rápido.');
+    }
+  };
+
+  // Exportar CSV
+  const handleExportCSV = () => {
+    if (products.length === 0) {
+      onTriggerToast('Nenhum dado para exportar.');
+      return;
+    }
+
+    const headers = ['Produto', 'SKU', 'Categoria', 'Estoque Atual', 'Estoque Minimo', 'Custo Unitario (R$)', 'Preco Venda (R$)', 'Fornecedor'];
+    const rows = products.map((p) => [
+      `"${p.name.replace(/"/g, '""')}"`,
+      `"${p.sku}"`,
+      `"${p.category}"`,
+      p.stockQuantity,
+      p.minStockAlert,
+      p.costPrice.toFixed(2),
+      p.salePrice.toFixed(2),
+      `"${(p.supplier || '').replace(/"/g, '""')}"`,
+    ]);
+
+    const csvContent = [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.setAttribute('download', `relatorio_estoque_${activeTenant?.slug || 'loja'}.csv`);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    onTriggerToast('Relatório de estoque exportado com sucesso!');
   };
 
   return (
@@ -359,22 +387,51 @@ export const EstoqueView: React.FC<EstoqueViewProps> = ({
       {/* Top Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white p-5 rounded-2xl border border-[#eaedff] shadow-sm">
         <div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <span className="material-symbols-outlined text-[#7c3aed] text-2xl">inventory_2</span>
             <h1 className="text-xl font-bold text-[#131b2e]">Controle de Estoque & Insumos</h1>
+            
             {lowStockProducts.length > 0 && (
               <span className="text-xs px-2.5 py-0.5 rounded-full font-bold bg-amber-100 text-amber-800 flex items-center gap-1">
                 <span className="material-symbols-outlined text-[0.875rem]">warning</span>
                 {lowStockProducts.length} itens no limite
               </span>
             )}
+
+            <span className="text-xs px-2.5 py-0.5 rounded-full font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 flex items-center gap-1.5">
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
+              Banco de Dados Ativo
+            </span>
           </div>
           <p className="text-xs sm:text-sm text-[#4a4455] mt-1">
-            Gestão de produtos para venda e insumos de procedimentos em <b>{activeTenant.name}</b>.
+            Gestão de produtos para venda e insumos de procedimentos em <b>{activeTenant?.name || 'Sua Empresa'}</b>.
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            onClick={loadStockData}
+            disabled={isLoading}
+            className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[#eaedff] text-xs font-semibold text-[#4a4455] hover:bg-[#f8f9fa] hover:text-[#131b2e] transition-all disabled:opacity-50"
+            title="Recarregar dados do banco"
+            type="button"
+          >
+            <span className={`material-symbols-outlined text-[1.125rem] ${isLoading ? 'animate-spin text-[#7c3aed]' : ''}`}>
+              refresh
+            </span>
+            <span className="hidden sm:inline">Sincronizar</span>
+          </button>
+
+          <button
+            onClick={handleExportCSV}
+            className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[#eaedff] text-xs font-semibold text-[#4a4455] hover:bg-[#f8f9fa] hover:text-[#131b2e] transition-all"
+            title="Exportar dados em formato CSV"
+            type="button"
+          >
+            <span className="material-symbols-outlined text-[1.125rem]">download</span>
+            <span className="hidden sm:inline">Exportar CSV</span>
+          </button>
+
           <button
             onClick={() => {
               if (products.length > 0) {
@@ -390,8 +447,18 @@ export const EstoqueView: React.FC<EstoqueViewProps> = ({
             <span className="material-symbols-outlined text-[1.125rem]">swap_vert</span>
             Movimentar Estoque
           </button>
+          
           <button
-            onClick={() => setIsNewProductModalOpen(true)}
+            onClick={() => {
+              setFormSku('');
+              setFormName('');
+              setFormCost('');
+              setFormSale('');
+              setFormStock('');
+              setFormMinStock('5');
+              setFormSupplier('');
+              setIsNewProductModalOpen(true);
+            }}
             className="flex items-center gap-2 px-4 py-2 rounded-xl bg-[#7c3aed] text-white text-xs sm:text-sm font-semibold hover:bg-[#6b2fd8] transition-all shadow-sm"
             type="button"
           >
@@ -508,7 +575,7 @@ export const EstoqueView: React.FC<EstoqueViewProps> = ({
                 </span>
                 <input
                   type="text"
-                  placeholder="Buscar por nome ou SKU..."
+                  placeholder="Buscar por nome, SKU ou fornecedor..."
                   value={searchTerm}
                   onChange={(e) => setSearchTerm(e.target.value)}
                   className="w-full pl-9 pr-4 py-2 rounded-xl border border-[#eaedff] text-xs focus:outline-none focus:border-[#7c3aed]"
@@ -521,9 +588,14 @@ export const EstoqueView: React.FC<EstoqueViewProps> = ({
                 className="px-3 py-2 rounded-xl border border-[#eaedff] text-xs font-medium focus:outline-none focus:border-[#7c3aed]"
               >
                 <option value="todas">Todas Categorias</option>
-                <option value="Insumos Clínicos">Insumos Clínicos</option>
-                <option value="Home Care">Home Care</option>
-                <option value="Pomadas & Ceras">Pomadas & Ceras</option>
+                {categories.map((cat) => (
+                  <option key={cat} value={cat}>
+                    {cat}
+                  </option>
+                ))}
+                {!categories.includes('Insumos Clínicos') && <option value="Insumos Clínicos">Insumos Clínicos</option>}
+                {!categories.includes('Home Care') && <option value="Home Care">Home Care</option>}
+                {!categories.includes('Pomadas & Ceras') && <option value="Pomadas & Ceras">Pomadas & Ceras</option>}
               </select>
 
               <button
@@ -540,18 +612,36 @@ export const EstoqueView: React.FC<EstoqueViewProps> = ({
               </button>
             </div>
 
-            <span className="text-xs text-[#7b7487]">
-              Mostrando <b>{filteredProducts.length}</b> itens
-            </span>
+            <div className="flex items-center gap-3">
+              <span className="text-xs text-[#7b7487]">
+                Mostrando <b>{filteredProducts.length}</b> de <b>{products.length}</b> itens
+              </span>
+            </div>
           </div>
 
-          {filteredProducts.length === 0 ? (
-            <div className="py-12 flex flex-col items-center justify-center text-center">
-              <span className="material-symbols-outlined text-4xl text-[#7c3aed] mb-2">inventory_2</span>
-              <p className="font-bold text-[#131b2e] text-sm">Nenhum produto cadastrado no estoque</p>
-              <p className="text-xs text-[#7b7487] mt-1">
-                Adicione produtos para controle de insumos e vendas no balcão.
+          {isLoading ? (
+            <div className="py-16 flex flex-col items-center justify-center text-center">
+              <div className="w-10 h-10 border-4 border-[#7c3aed] border-t-transparent rounded-full animate-spin mb-3"></div>
+              <p className="font-bold text-[#131b2e] text-sm">Carregando dados do banco de dados...</p>
+              <p className="text-xs text-[#7b7487] mt-1">Conectando ao Supabase em tempo real</p>
+            </div>
+          ) : filteredProducts.length === 0 ? (
+            <div className="py-14 flex flex-col items-center justify-center text-center">
+              <span className="material-symbols-outlined text-5xl text-[#7c3aed] mb-3">inventory_2</span>
+              <p className="font-bold text-[#131b2e] text-base">Nenhum produto encontrado no estoque</p>
+              <p className="text-xs text-[#7b7487] mt-1 max-w-md">
+                {searchTerm || filterCategory !== 'todas' || onlyLowStock
+                  ? 'Tente ajustar os filtros ou o termo de busca pesquisado.'
+                  : 'Cadastre seu primeiro produto ou insumo para controle automatizado de entradas, saídas e custos.'}
               </p>
+              <button
+                onClick={() => setIsNewProductModalOpen(true)}
+                className="mt-4 px-4 py-2 rounded-xl bg-[#7c3aed] text-white text-xs font-bold hover:bg-[#6b2fd8] transition-all shadow-sm flex items-center gap-1.5"
+                type="button"
+              >
+                <span className="material-symbols-outlined text-[1.125rem]">add</span>
+                Cadastrar Primeiro Produto
+              </button>
             </div>
           ) : (
             <div className="overflow-x-auto">
@@ -570,30 +660,61 @@ export const EstoqueView: React.FC<EstoqueViewProps> = ({
                 </thead>
                 <tbody className="divide-y divide-[#eaedff] text-xs">
                   {filteredProducts.map((p) => {
+                    const isZeroStock = p.stockQuantity <= 0;
                     const isLowStock = p.stockQuantity <= p.minStockAlert;
                     return (
                       <tr key={p.id} className="hover:bg-[#fcfdff] transition-colors">
                         <td className="py-3 px-4">
                           <p className="font-bold text-[#131b2e]">{p.name}</p>
-                          <span className="text-[0.6875rem] font-mono text-[#7b7487]">{p.sku}</span>
+                          <span className="text-[0.6875rem] font-mono text-[#7b7487]">{p.sku || 'Sem SKU'}</span>
                         </td>
 
                         <td className="py-3 px-4">
-                          <span className="px-2 py-0.5 rounded-full text-[0.6875rem] font-semibold bg-[#f2f3ff] text-[#7c3aed]">
+                          <span className="px-2.5 py-0.5 rounded-full text-[0.6875rem] font-semibold bg-[#f2f3ff] text-[#7c3aed]">
                             {p.category}
                           </span>
                         </td>
 
                         <td className="py-3 px-4 font-bold">
-                          <span
-                            className={
-                              isLowStock
-                                ? 'text-amber-600 font-extrabold'
-                                : 'text-[#131b2e]'
-                            }
-                          >
-                            {p.stockQuantity} {p.unit}
-                          </span>
+                          <div className="flex items-center gap-2">
+                            <span
+                              className={
+                                isZeroStock
+                                  ? 'text-rose-600 font-extrabold flex items-center gap-1'
+                                  : isLowStock
+                                  ? 'text-amber-600 font-extrabold flex items-center gap-1'
+                                  : 'text-[#131b2e]'
+                              }
+                            >
+                              {(isZeroStock || isLowStock) && (
+                                <span className="material-symbols-outlined text-[0.875rem]">
+                                  {isZeroStock ? 'error' : 'warning'}
+                                </span>
+                              )}
+                              {p.stockQuantity} {p.unit}
+                            </span>
+
+                            {/* Botões de ajuste rápido */}
+                            <div className="flex items-center gap-0.5 bg-[#f2f3ff] rounded-md p-0.5">
+                              <button
+                                onClick={() => handleQuickAdjust(p, -1, 'Uso rápido em atendimento')}
+                                disabled={p.stockQuantity <= 0}
+                                title="Saída rápida de 1 unidade"
+                                className="w-5 h-5 flex items-center justify-center rounded text-[0.75rem] font-bold text-[#7c3aed] hover:bg-white disabled:opacity-30"
+                                type="button"
+                              >
+                                -
+                              </button>
+                              <button
+                                onClick={() => handleQuickAdjust(p, 1, 'Entrada rápida de reposição')}
+                                title="Entrada rápida de 1 unidade"
+                                className="w-5 h-5 flex items-center justify-center rounded text-[0.75rem] font-bold text-[#7c3aed] hover:bg-white"
+                                type="button"
+                              >
+                                +
+                              </button>
+                            </div>
+                          </div>
                           <span className="text-[0.6875rem] text-[#7b7487] font-normal block">
                             (mín: {p.minStockAlert})
                           </span>
@@ -608,32 +729,58 @@ export const EstoqueView: React.FC<EstoqueViewProps> = ({
                         </td>
 
                         <td className="py-3 px-4 text-[#7b7487]">
-                          {p.supplier}
+                          {p.supplier || '-'}
                         </td>
 
                         <td className="py-3 px-4">
                           <span
-                            className={`px-2 py-0.5 rounded-full text-[0.6875rem] font-bold ${
-                              isLowStock
-                                ? 'bg-amber-100 text-amber-900'
-                                : 'bg-emerald-100 text-emerald-800'
+                            className={`px-2.5 py-0.5 rounded-full text-[0.6875rem] font-bold ${
+                              isZeroStock
+                                ? 'bg-rose-100 text-rose-900 border border-rose-200'
+                                : isLowStock
+                                ? 'bg-amber-100 text-amber-900 border border-amber-200'
+                                : 'bg-emerald-100 text-emerald-800 border border-emerald-200'
                             }`}
                           >
-                            {isLowStock ? 'Repor Estoque' : 'Regular'}
+                            {isZeroStock ? 'Esgotado' : isLowStock ? 'Repor Estoque' : 'Regular'}
                           </span>
                         </td>
 
                         <td className="py-3 px-4 text-right">
-                          <button
-                            onClick={() => {
-                              setSelectedProductForMov(p);
-                              setIsMovementModalOpen(true);
-                            }}
-                            className="px-2.5 py-1 rounded-lg bg-[#f2f3ff] text-[#7c3aed] font-bold text-[0.6875rem] hover:bg-[#7c3aed] hover:text-white transition-all"
-                            type="button"
-                          >
-                            Movimentar
-                          </button>
+                          <div className="flex items-center justify-end gap-1.5">
+                            <button
+                              onClick={() => {
+                                setSelectedProductForMov(p);
+                                setIsMovementModalOpen(true);
+                              }}
+                              className="px-2.5 py-1 rounded-lg bg-[#f2f3ff] text-[#7c3aed] font-bold text-[0.6875rem] hover:bg-[#7c3aed] hover:text-white transition-all shadow-sm"
+                              title="Registrar entrada ou saída deste item"
+                              type="button"
+                            >
+                              Movimentar
+                            </button>
+
+                            <button
+                              onClick={() => handleOpenEditModal(p)}
+                              className="p-1 rounded-lg text-[#7b7487] hover:text-[#7c3aed] hover:bg-[#f2f3ff] transition-all"
+                              title="Editar Produto"
+                              type="button"
+                            >
+                              <span className="material-symbols-outlined text-[1.125rem]">edit</span>
+                            </button>
+
+                            <button
+                              onClick={() => {
+                                setProductToDelete(p);
+                                setIsDeleteModalOpen(true);
+                              }}
+                              className="p-1 rounded-lg text-[#7b7487] hover:text-rose-600 hover:bg-rose-50 transition-all"
+                              title="Excluir Produto"
+                              type="button"
+                            >
+                              <span className="material-symbols-outlined text-[1.125rem]">delete</span>
+                            </button>
+                          </div>
                         </td>
                       </tr>
                     );
@@ -648,19 +795,51 @@ export const EstoqueView: React.FC<EstoqueViewProps> = ({
       {/* TAB 2: HISTÓRICO DE MOVIMENTAÇÕES */}
       {activeTab === 'movimentacoes' && (
         <div className="bg-white rounded-2xl border border-[#eaedff] shadow-sm overflow-hidden">
-          <div className="p-4 border-b border-[#eaedff] flex justify-between items-center">
-            <h3 className="text-sm font-bold text-[#131b2e]">Registro de Entradas e Saídas</h3>
-            <span className="text-xs text-[#7b7487]">Auditado por operador</span>
+          <div className="p-4 border-b border-[#eaedff] flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
+            <div>
+              <h3 className="text-sm font-bold text-[#131b2e]">Registro de Entradas, Saídas e Ajustes</h3>
+              <p className="text-xs text-[#7b7487] mt-0.5">Auditado com operador, motivo e data em tempo real</p>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <select
+                value={movementFilterType}
+                onChange={(e) => setMovementFilterType(e.target.value)}
+                className="px-3 py-1.5 rounded-xl border border-[#eaedff] text-xs font-semibold focus:outline-none focus:border-[#7c3aed]"
+              >
+                <option value="todas">Todos os Tipos</option>
+                <option value="entradas">Apenas Entradas</option>
+                <option value="saidas">Apenas Saídas</option>
+                <option value="ajustes">Ajustes de Balanço</option>
+              </select>
+
+              <button
+                onClick={loadStockData}
+                className="px-3 py-1.5 rounded-xl border border-[#eaedff] text-xs font-semibold text-[#4a4455] hover:bg-[#f8f9fa] flex items-center gap-1"
+                type="button"
+              >
+                <span className="material-symbols-outlined text-[1rem]">refresh</span>
+                Atualizar
+              </button>
+            </div>
           </div>
 
-          {movements.length === 0 ? (
-            <div className="py-12 flex flex-col items-center justify-center text-center">
-              <span className="material-symbols-outlined text-4xl text-[#7c3aed] mb-2">history</span>
-              <p className="font-bold text-[#131b2e] text-sm">Nenhuma movimentação registrada</p>
+          {isLoading ? (
+            <div className="py-16 flex flex-col items-center justify-center text-center">
+              <div className="w-10 h-10 border-4 border-[#7c3aed] border-t-transparent rounded-full animate-spin mb-3"></div>
+              <p className="font-bold text-[#131b2e] text-sm">Carregando movimentações do banco de dados...</p>
+            </div>
+          ) : filteredMovements.length === 0 ? (
+            <div className="py-14 flex flex-col items-center justify-center text-center">
+              <span className="material-symbols-outlined text-5xl text-[#7c3aed] mb-2">history</span>
+              <p className="font-bold text-[#131b2e] text-sm">Nenhuma movimentação encontrada</p>
+              <p className="text-xs text-[#7b7487] mt-1">
+                Realize uma entrada ou saída de mercadorias para visualizar o log auditado.
+              </p>
             </div>
           ) : (
             <div className="divide-y divide-[#eaedff]">
-              {movements.map((mov) => {
+              {filteredMovements.map((mov) => {
                 const isExit = mov.type.startsWith('SAIDA');
                 return (
                   <div key={mov.id} className="p-4 flex items-center justify-between hover:bg-[#fcfdff] transition-colors text-xs">
@@ -691,7 +870,7 @@ export const EstoqueView: React.FC<EstoqueViewProps> = ({
                           </span>
                         </div>
                         <p className="text-[0.6875rem] text-[#7b7487] mt-0.5">
-                          {mov.reason} • Resp: <b>{mov.operator}</b>
+                          {mov.reason} • Responsável: <b>{mov.operator}</b>
                         </p>
                       </div>
                     </div>
@@ -721,7 +900,7 @@ export const EstoqueView: React.FC<EstoqueViewProps> = ({
             <div className="p-5 border-b border-[#eaedff] flex items-center justify-between bg-[#f8f9fa]">
               <div className="flex items-center gap-2">
                 <span className="material-symbols-outlined text-[#7c3aed]">add_box</span>
-                <h3 className="font-bold text-base text-[#131b2e]">Cadastrar Produto / Insumo</h3>
+                <h3 className="font-bold text-base text-[#131b2e]">Cadastrar Produto no Banco</h3>
               </div>
               <button
                 onClick={() => setIsNewProductModalOpen(false)}
@@ -734,7 +913,7 @@ export const EstoqueView: React.FC<EstoqueViewProps> = ({
 
             <form onSubmit={handleCreateProduct} className="p-5 space-y-4 text-xs">
               <div>
-                <label className="block font-bold text-[#131b2e] mb-1">Nome do Produto *</label>
+                <label className="block font-bold text-[#131b2e] mb-1">Nome do Produto / Insumo *</label>
                 <input
                   type="text"
                   required
@@ -767,6 +946,8 @@ export const EstoqueView: React.FC<EstoqueViewProps> = ({
                     <option value="Insumos Clínicos">Insumos Clínicos</option>
                     <option value="Home Care">Home Care</option>
                     <option value="Pomadas & Ceras">Pomadas & Ceras</option>
+                    <option value="Tratamentos">Tratamentos</option>
+                    <option value="Acessórios">Acessórios</option>
                   </select>
                 </div>
               </div>
@@ -777,6 +958,7 @@ export const EstoqueView: React.FC<EstoqueViewProps> = ({
                   <input
                     type="number"
                     step="0.01"
+                    min="0"
                     required
                     placeholder="25.00"
                     value={formCost}
@@ -790,6 +972,7 @@ export const EstoqueView: React.FC<EstoqueViewProps> = ({
                   <input
                     type="number"
                     step="0.01"
+                    min="0"
                     required
                     placeholder="60.00"
                     value={formSale}
@@ -804,6 +987,7 @@ export const EstoqueView: React.FC<EstoqueViewProps> = ({
                   <label className="block font-bold text-[#131b2e] mb-1">Qtd Inicial</label>
                   <input
                     type="number"
+                    min="0"
                     value={formStock}
                     onChange={(e) => setFormStock(e.target.value)}
                     placeholder="10"
@@ -815,6 +999,164 @@ export const EstoqueView: React.FC<EstoqueViewProps> = ({
                   <label className="block font-bold text-[#131b2e] mb-1">Estoque Mín.</label>
                   <input
                     type="number"
+                    min="0"
+                    value={formMinStock}
+                    onChange={(e) => setFormMinStock(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-[#eaedff] focus:outline-none focus:border-[#7c3aed]"
+                  />
+                </div>
+
+                <div>
+                  <label className="block font-bold text-[#131b2e] mb-1">Unidade</label>
+                  <select
+                    value={formUnit}
+                    onChange={(e) => setFormUnit(e.target.value as any)}
+                    className="w-full px-3 py-2 rounded-xl border border-[#eaedff] focus:outline-none focus:border-[#7c3aed]"
+                  >
+                    <option value="un">un</option>
+                    <option value="kit">kit</option>
+                    <option value="ml">ml</option>
+                    <option value="g">g</option>
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label className="block font-bold text-[#131b2e] mb-1">Fornecedor / Distribuidor</label>
+                <input
+                  type="text"
+                  placeholder="Ex: Barber Premium Co. / Distribuidora Oficial"
+                  value={formSupplier}
+                  onChange={(e) => setFormSupplier(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-[#eaedff] focus:outline-none focus:border-[#7c3aed]"
+                />
+              </div>
+
+              <div className="pt-3 flex items-center justify-end gap-2 border-t border-[#eaedff]">
+                <button
+                  type="button"
+                  onClick={() => setIsNewProductModalOpen(false)}
+                  disabled={isSubmitting}
+                  className="px-4 py-2 rounded-xl border border-[#eaedff] font-semibold text-[#7b7487] hover:bg-[#f8f9fa]"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSubmitting}
+                  className="px-5 py-2 rounded-xl bg-[#7c3aed] text-white font-bold hover:bg-[#6b2fd8] transition-colors shadow-sm disabled:opacity-50 flex items-center gap-1.5"
+                >
+                  {isSubmitting && <span className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin"></span>}
+                  Salvar no Banco
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL EDITAR PRODUTO */}
+      {isEditProductModalOpen && productToEdit && (
+        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div className="bg-white w-full max-w-md rounded-2xl shadow-2xl border border-[#eaedff] overflow-hidden animate-in zoom-in-95 duration-200">
+            <div className="p-5 border-b border-[#eaedff] flex items-center justify-between bg-[#f8f9fa]">
+              <div className="flex items-center gap-2">
+                <span className="material-symbols-outlined text-[#7c3aed]">edit</span>
+                <h3 className="font-bold text-base text-[#131b2e]">Editar Produto</h3>
+              </div>
+              <button
+                onClick={() => setIsEditProductModalOpen(false)}
+                className="text-[#7b7487] hover:text-[#131b2e] p-1"
+                type="button"
+              >
+                <span className="material-symbols-outlined text-[1.25rem]">close</span>
+              </button>
+            </div>
+
+            <form onSubmit={handleUpdateProduct} className="p-5 space-y-4 text-xs">
+              <div>
+                <label className="block font-bold text-[#131b2e] mb-1">Nome do Produto *</label>
+                <input
+                  type="text"
+                  required
+                  value={formName}
+                  onChange={(e) => setFormName(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-[#eaedff] focus:outline-none focus:border-[#7c3aed]"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-bold text-[#131b2e] mb-1">Código SKU</label>
+                  <input
+                    type="text"
+                    value={formSku}
+                    onChange={(e) => setFormSku(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-[#eaedff] uppercase font-mono focus:outline-none focus:border-[#7c3aed]"
+                  />
+                </div>
+
+                <div>
+                  <label className="block font-bold text-[#131b2e] mb-1">Categoria</label>
+                  <select
+                    value={formCategory}
+                    onChange={(e) => setFormCategory(e.target.value as any)}
+                    className="w-full px-3 py-2 rounded-xl border border-[#eaedff] focus:outline-none focus:border-[#7c3aed]"
+                  >
+                    <option value="Insumos Clínicos">Insumos Clínicos</option>
+                    <option value="Home Care">Home Care</option>
+                    <option value="Pomadas & Ceras">Pomadas & Ceras</option>
+                    <option value="Tratamentos">Tratamentos</option>
+                    <option value="Acessórios">Acessórios</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-bold text-[#131b2e] mb-1">Custo de Compra (R$) *</label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    required
+                    value={formCost}
+                    onChange={(e) => setFormCost(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-[#eaedff] font-bold focus:outline-none focus:border-[#7c3aed]"
+                  />
+                </div>
+
+                <div>
+                  <label className="block font-bold text-[#131b2e] mb-1">Preço de Venda (R$) *</label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    required
+                    value={formSale}
+                    onChange={(e) => setFormSale(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-[#eaedff] font-bold focus:outline-none focus:border-[#7c3aed]"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-3 gap-3">
+                <div>
+                  <label className="block font-bold text-[#131b2e] mb-1">Qtd Atual</label>
+                  <input
+                    type="number"
+                    min="0"
+                    value={formStock}
+                    onChange={(e) => setFormStock(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-[#eaedff] focus:outline-none focus:border-[#7c3aed]"
+                  />
+                </div>
+
+                <div>
+                  <label className="block font-bold text-[#131b2e] mb-1">Estoque Mín.</label>
+                  <input
+                    type="number"
+                    min="0"
                     value={formMinStock}
                     onChange={(e) => setFormMinStock(e.target.value)}
                     className="w-full px-3 py-2 rounded-xl border border-[#eaedff] focus:outline-none focus:border-[#7c3aed]"
@@ -840,29 +1182,68 @@ export const EstoqueView: React.FC<EstoqueViewProps> = ({
                 <label className="block font-bold text-[#131b2e] mb-1">Fornecedor</label>
                 <input
                   type="text"
-                  placeholder="Ex: Barber Premium Co."
                   value={formSupplier}
                   onChange={(e) => setFormSupplier(e.target.value)}
                   className="w-full px-3 py-2 rounded-xl border border-[#eaedff] focus:outline-none focus:border-[#7c3aed]"
                 />
               </div>
 
-              <div className="pt-2 flex items-center justify-end gap-2 border-t border-[#eaedff]">
+              <div className="pt-3 flex items-center justify-end gap-2 border-t border-[#eaedff]">
                 <button
                   type="button"
-                  onClick={() => setIsNewProductModalOpen(false)}
+                  onClick={() => setIsEditProductModalOpen(false)}
+                  disabled={isSubmitting}
                   className="px-4 py-2 rounded-xl border border-[#eaedff] font-semibold text-[#7b7487] hover:bg-[#f8f9fa]"
                 >
                   Cancelar
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 rounded-xl bg-[#7c3aed] text-white font-bold hover:bg-[#6b2fd8] transition-colors shadow-sm"
+                  disabled={isSubmitting}
+                  className="px-5 py-2 rounded-xl bg-[#7c3aed] text-white font-bold hover:bg-[#6b2fd8] transition-colors shadow-sm disabled:opacity-50 flex items-center gap-1.5"
                 >
-                  Salvar Produto
+                  {isSubmitting && <span className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin"></span>}
+                  Salvar Alterações
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL EXCLUIR PRODUTO */}
+      {isDeleteModalOpen && productToDelete && (
+        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div className="bg-white w-full max-w-sm rounded-2xl shadow-2xl border border-[#eaedff] overflow-hidden animate-in zoom-in-95 duration-200">
+            <div className="p-5 text-center">
+              <div className="w-12 h-12 rounded-full bg-rose-100 text-rose-600 flex items-center justify-center mx-auto mb-3">
+                <span className="material-symbols-outlined text-2xl">delete_forever</span>
+              </div>
+              <h3 className="font-bold text-base text-[#131b2e]">Excluir Produto?</h3>
+              <p className="text-xs text-[#7b7487] mt-2">
+                Tem certeza que deseja excluir <b>{productToDelete.name}</b>? Esta ação removerá o registro do banco de dados.
+              </p>
+            </div>
+
+            <div className="p-4 bg-[#f8f9fa] border-t border-[#eaedff] flex items-center justify-end gap-2">
+              <button
+                onClick={() => setIsDeleteModalOpen(false)}
+                disabled={isSubmitting}
+                className="px-4 py-2 rounded-xl border border-[#eaedff] font-semibold text-xs text-[#7b7487] hover:bg-white"
+                type="button"
+              >
+                Cancelar
+              </button>
+              <button
+                onClick={handleConfirmDelete}
+                disabled={isSubmitting}
+                className="px-4 py-2 rounded-xl bg-rose-600 text-white font-bold text-xs hover:bg-rose-700 transition-colors shadow-sm flex items-center gap-1.5"
+                type="button"
+              >
+                {isSubmitting && <span className="w-3 h-3 border-2 border-white border-t-transparent rounded-full animate-spin"></span>}
+                Sim, Excluir
+              </button>
+            </div>
           </div>
         </div>
       )}
@@ -887,7 +1268,7 @@ export const EstoqueView: React.FC<EstoqueViewProps> = ({
 
             <form onSubmit={handleSaveMovement} className="p-5 space-y-4 text-xs">
               <div>
-                <label className="block font-bold text-[#131b2e] mb-1">Selecionar Produto</label>
+                <label className="block font-bold text-[#131b2e] mb-1">Selecionar Produto *</label>
                 <select
                   value={selectedProductForMov?.id || ''}
                   onChange={(e) => {
@@ -905,22 +1286,22 @@ export const EstoqueView: React.FC<EstoqueViewProps> = ({
               </div>
 
               <div>
-                <label className="block font-bold text-[#131b2e] mb-1">Tipo da Movimentação</label>
+                <label className="block font-bold text-[#131b2e] mb-1">Tipo da Movimentação *</label>
                 <select
                   value={movType}
                   onChange={(e) => setMovType(e.target.value as any)}
                   className="w-full px-3 py-2 rounded-xl border border-[#eaedff] font-bold focus:outline-none focus:border-[#7c3aed]"
                 >
                   <option value="ENTRADA">Entrada (Compra / Reposição)</option>
-                  <option value="SAIDA_USO_INTERNO">Saída (Uso em Procedimento)</option>
-                  <option value="SAIDA_VENDA">Saída (Venda no Balcão)</option>
-                  <option value="AJUSTE">Ajuste de Inventário</option>
+                  <option value="SAIDA_USO_INTERNO">Saída (Uso em Procedimento / Atendimento)</option>
+                  <option value="SAIDA_VENDA">Saída (Venda Direta no Balcão)</option>
+                  <option value="AJUSTE_BALANCO">Ajuste de Balanço / Inventário</option>
                 </select>
               </div>
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block font-bold text-[#131b2e] mb-1">Quantidade</label>
+                  <label className="block font-bold text-[#131b2e] mb-1">Quantidade *</label>
                   <input
                     type="number"
                     min="1"
@@ -955,25 +1336,28 @@ export const EstoqueView: React.FC<EstoqueViewProps> = ({
                 <label className="block font-bold text-[#131b2e] mb-1">Motivo / Descrição</label>
                 <input
                   type="text"
-                  placeholder="Ex: NF-e de reposição, atendimento avulso..."
+                  placeholder="Ex: NF-e de reposição, atendimento avulso, quebra..."
                   value={movReason}
                   onChange={(e) => setMovReason(e.target.value)}
                   className="w-full px-3 py-2 rounded-xl border border-[#eaedff] focus:outline-none focus:border-[#7c3aed]"
                 />
               </div>
 
-              <div className="pt-2 flex items-center justify-end gap-2 border-t border-[#eaedff]">
+              <div className="pt-3 flex items-center justify-end gap-2 border-t border-[#eaedff]">
                 <button
                   type="button"
                   onClick={() => setIsMovementModalOpen(false)}
+                  disabled={isSubmitting}
                   className="px-4 py-2 rounded-xl border border-[#eaedff] font-semibold text-[#7b7487] hover:bg-[#f8f9fa]"
                 >
                   Cancelar
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 rounded-xl bg-[#7c3aed] text-white font-bold hover:bg-[#6b2fd8] transition-colors shadow-sm"
+                  disabled={isSubmitting}
+                  className="px-5 py-2 rounded-xl bg-[#7c3aed] text-white font-bold hover:bg-[#6b2fd8] transition-colors shadow-sm disabled:opacity-50 flex items-center gap-1.5"
                 >
+                  {isSubmitting && <span className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin"></span>}
                   Confirmar Movimentação
                 </button>
               </div>

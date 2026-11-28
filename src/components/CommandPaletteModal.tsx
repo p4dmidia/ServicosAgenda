@@ -1,6 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { ScreenType } from '../types';
-import { CLIENTS_LIST, SERVICES_CATALOG } from '../data/mockData';
+import { ScreenType, Client, ServiceItem } from '../types';
 
 interface CommandPaletteModalProps {
   isOpen: boolean;
@@ -10,6 +9,8 @@ interface CommandPaletteModalProps {
   onOpenNewClient: () => void;
   onOpenCampaign: () => void;
   onTriggerToast: (msg: string) => void;
+  clients?: Client[];
+  services?: ServiceItem[];
 }
 
 export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
@@ -20,6 +21,8 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
   onOpenNewClient,
   onOpenCampaign,
   onTriggerToast,
+  clients = [],
+  services = [],
 }) => {
   const [query, setQuery] = useState('');
 
@@ -50,11 +53,15 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
   ];
 
   const matchedClients = query.trim()
-    ? CLIENTS_LIST.filter((c) => c.name.toLowerCase().includes(query.toLowerCase()) || c.phone.includes(query))
+    ? clients.filter(
+        (c) =>
+          (c.name || '').toLowerCase().includes(query.toLowerCase()) ||
+          (c.phone || '').includes(query)
+      )
     : [];
 
   const matchedServices = query.trim()
-    ? SERVICES_CATALOG.filter((s) => s.name.toLowerCase().includes(query.toLowerCase()))
+    ? services.filter((s) => (s.name || '').toLowerCase().includes(query.toLowerCase()))
     : [];
 
   return (
@@ -156,6 +163,12 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
                   </div>
                 ))}
               </div>
+            </div>
+          )}
+          {/* Empty Search State */}
+          {query.trim() && matchedClients.length === 0 && matchedServices.length === 0 && (
+            <div className="py-8 px-4 text-center text-xs sm:text-sm text-[#7b7487]">
+              Nenhum cliente ou procedimento encontrado para "{query.trim()}".
             </div>
           )}
         </div>

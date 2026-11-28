@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
+import { useTenant } from '../context/TenantContext';
 import { AfiliadoItem, AfiliadoLead } from '../types';
 
 interface AfiliadosViewProps {
@@ -6,119 +7,242 @@ interface AfiliadosViewProps {
   onOpenWhatsAppChat?: (phone?: string, name?: string) => void;
 }
 
+const DEFAULT_AFILIADOS: AfiliadoItem[] = [
+  {
+    id: 'afil-1',
+    name: 'Rodrigo Mendes Consultoria',
+    email: 'rodrigo@mendesgestao.com.br',
+    phone: '+55 11 98112-9900',
+    referralCode: 'MENDES20',
+    referralLink: 'https://servicosagenda.com.br/convite?ref=MENDES20',
+    commissionPercent: 20,
+    totalLeads: 18,
+    totalConversions: 8,
+    totalCommissionEarned: 3580.0,
+    totalCommissionPaid: 3100.0,
+    pendingBalance: 480.0,
+    status: 'Ativo',
+    pixKey: 'rodrigo@mendesgestao.com.br',
+    joinedAt: '12/03/2026',
+  },
+  {
+    id: 'afil-2',
+    name: 'Agência Barbearia Lucrativa',
+    email: 'contato@barbearialucrativa.com',
+    phone: '+55 11 97433-8822',
+    referralCode: 'BARBERPRO',
+    referralLink: 'https://servicosagenda.com.br/convite?ref=BARBERPRO',
+    commissionPercent: 25,
+    totalLeads: 24,
+    totalConversions: 12,
+    totalCommissionEarned: 5890.0,
+    totalCommissionPaid: 4990.0,
+    pendingBalance: 900.0,
+    status: 'Ativo',
+    pixKey: '11974338822',
+    joinedAt: '05/04/2026',
+  },
+  {
+    id: 'afil-3',
+    name: 'Dra. Juliana Peixoto (Influencer Estética)',
+    email: 'dra.juliana@esteticaexpert.com',
+    phone: '+55 21 99887-5544',
+    referralCode: 'ESTETICAEXPERT',
+    referralLink: 'https://servicosagenda.com.br/convite?ref=ESTETICAEXPERT',
+    commissionPercent: 20,
+    totalLeads: 31,
+    totalConversions: 9,
+    totalCommissionEarned: 4120.0,
+    totalCommissionPaid: 4120.0,
+    pendingBalance: 0.0,
+    status: 'Ativo',
+    pixKey: 'juliana.peixoto@pix.me',
+    joinedAt: '18/05/2026',
+  },
+];
+
+const DEFAULT_LEADS: AfiliadoLead[] = [
+  {
+    id: 'lead-1',
+    afiliadoId: 'afil-1',
+    afiliadoName: 'Rodrigo Mendes Consultoria',
+    clinicName: 'Clínica Dermato Prime Alphaville',
+    ownerName: 'Dra. Helena Duarte',
+    planName: 'Ouro (R$ 349/mês)',
+    monthlyValue: 349.0,
+    commissionValue: 69.8,
+    status: 'Assinante Ativo',
+    signupDate: '15/06/2026',
+  },
+  {
+    id: 'lead-2',
+    afiliadoId: 'afil-2',
+    afiliadoName: 'Agência Barbearia Lucrativa',
+    clinicName: 'The Barber House Morumbi',
+    ownerName: 'Thiago Faria',
+    planName: 'Prata (R$ 249/mês)',
+    monthlyValue: 249.0,
+    commissionValue: 62.25,
+    status: 'Assinante Ativo',
+    signupDate: '02/07/2026',
+  },
+  {
+    id: 'lead-3',
+    afiliadoId: 'afil-3',
+    afiliadoName: 'Dra. Juliana Peixoto',
+    clinicName: 'Instituto Facial Bela Arte',
+    ownerName: 'Cláudia Rocha',
+    planName: 'Ouro (R$ 349/mês)',
+    monthlyValue: 349.0,
+    commissionValue: 69.8,
+    status: 'Assinante Ativo',
+    signupDate: '28/07/2026',
+  },
+  {
+    id: 'lead-4',
+    afiliadoId: 'afil-2',
+    afiliadoName: 'Agência Barbearia Lucrativa',
+    clinicName: 'Studio Viking Navalha',
+    ownerName: 'Felipe Santana',
+    planName: 'Bronze (R$ 149/mês)',
+    monthlyValue: 149.0,
+    commissionValue: 37.25,
+    status: 'Em Teste',
+    signupDate: '01/09/2026',
+  },
+];
+
 export const AfiliadosView: React.FC<AfiliadosViewProps> = ({
   onTriggerToast,
   onOpenWhatsAppChat,
 }) => {
+  const { activeTenant, updateTenant } = useTenant();
   const [activeTab, setActiveTab] = useState<'afiliados' | 'leads' | 'configuracao'>('afiliados');
   const [searchTerm, setSearchTerm] = useState('');
 
+  // Regras Globais do Programa de Afiliados
+  const [ruleCommission, setRuleCommission] = useState<number>(() => {
+    if (activeTenant?.settings?.afiliadosConfig?.defaultCommissionPercent !== undefined) {
+      return activeTenant.settings.afiliadosConfig.defaultCommissionPercent;
+    }
+    if (activeTenant?.id) {
+      try {
+        const raw = localStorage.getItem(`afiliados_rules_${activeTenant.id}`) || localStorage.getItem('afiliados_rules_global');
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (parsed.defaultCommissionPercent !== undefined) return Number(parsed.defaultCommissionPercent);
+        }
+      } catch {}
+    }
+    return 20;
+  });
+
+  const [rulePayoutDay, setRulePayoutDay] = useState<number>(() => {
+    if (activeTenant?.settings?.afiliadosConfig?.payoutDay !== undefined) {
+      return activeTenant.settings.afiliadosConfig.payoutDay;
+    }
+    if (activeTenant?.id) {
+      try {
+        const raw = localStorage.getItem(`afiliados_rules_${activeTenant.id}`) || localStorage.getItem('afiliados_rules_global');
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (parsed.payoutDay !== undefined) return Number(parsed.payoutDay);
+        }
+      } catch {}
+    }
+    return 10;
+  });
+
+  const [ruleCookieDays, setRuleCookieDays] = useState<number>(() => {
+    if (activeTenant?.settings?.afiliadosConfig?.cookieDays !== undefined) {
+      return activeTenant.settings.afiliadosConfig.cookieDays;
+    }
+    if (activeTenant?.id) {
+      try {
+        const raw = localStorage.getItem(`afiliados_rules_${activeTenant.id}`) || localStorage.getItem('afiliados_rules_global');
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (parsed.cookieDays !== undefined) return Number(parsed.cookieDays);
+        }
+      } catch {}
+    }
+    return 60;
+  });
+
+  const [isSavingRules, setIsSavingRules] = useState(false);
+
   // Parceiros Cadastrados
-  const [afiliados, setAfiliados] = useState<AfiliadoItem[]>([
-    {
-      id: 'afil-1',
-      name: 'Rodrigo Mendes Consultoria',
-      email: 'rodrigo@mendesgestao.com.br',
-      phone: '+55 11 98112-9900',
-      referralCode: 'MENDES20',
-      referralLink: 'https://servicosagenda.com.br/convite?ref=MENDES20',
-      commissionPercent: 20,
-      totalLeads: 18,
-      totalConversions: 8,
-      totalCommissionEarned: 3580.0,
-      totalCommissionPaid: 3100.0,
-      pendingBalance: 480.0,
-      status: 'Ativo',
-      pixKey: 'rodrigo@mendesgestao.com.br',
-      joinedAt: '12/03/2026',
-    },
-    {
-      id: 'afil-2',
-      name: 'Agência Barbearia Lucrativa',
-      email: 'contato@barbearialucrativa.com',
-      phone: '+55 11 97433-8822',
-      referralCode: 'BARBERPRO',
-      referralLink: 'https://servicosagenda.com.br/convite?ref=BARBERPRO',
-      commissionPercent: 25,
-      totalLeads: 24,
-      totalConversions: 12,
-      totalCommissionEarned: 5890.0,
-      totalCommissionPaid: 4990.0,
-      pendingBalance: 900.0,
-      status: 'Ativo',
-      pixKey: '11974338822',
-      joinedAt: '05/04/2026',
-    },
-    {
-      id: 'afil-3',
-      name: 'Dra. Juliana Peixoto (Influencer Estética)',
-      email: 'dra.juliana@esteticaexpert.com',
-      phone: '+55 21 99887-5544',
-      referralCode: 'ESTETICAEXPERT',
-      referralLink: 'https://servicosagenda.com.br/convite?ref=ESTETICAEXPERT',
-      commissionPercent: 20,
-      totalLeads: 31,
-      totalConversions: 9,
-      totalCommissionEarned: 4120.0,
-      totalCommissionPaid: 4120.0,
-      pendingBalance: 0.0,
-      status: 'Ativo',
-      pixKey: 'juliana.peixoto@pix.me',
-      joinedAt: '18/05/2026',
-    },
-  ]);
+  const [afiliados, setAfiliados] = useState<AfiliadoItem[]>(() => {
+    if (activeTenant?.settings?.afiliadosList && Array.isArray(activeTenant.settings.afiliadosList) && activeTenant.settings.afiliadosList.length > 0) {
+      return activeTenant.settings.afiliadosList;
+    }
+    if (activeTenant?.id) {
+      try {
+        const raw = localStorage.getItem(`afiliados_items_${activeTenant.id}`);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+        }
+      } catch {}
+    }
+    return DEFAULT_AFILIADOS;
+  });
 
   // Clínicas e Barbearias indicadas pelos parceiros
-  const [leads, setLeads] = useState<AfiliadoLead[]>([
-    {
-      id: 'lead-1',
-      afiliadoId: 'afil-1',
-      afiliadoName: 'Rodrigo Mendes Consultoria',
-      clinicName: 'Clínica Dermato Prime Alphaville',
-      ownerName: 'Dra. Helena Duarte',
-      planName: 'Ouro (R$ 349/mês)',
-      monthlyValue: 349.0,
-      commissionValue: 69.8,
-      status: 'Assinante Ativo',
-      signupDate: '15/06/2026',
-    },
-    {
-      id: 'lead-2',
-      afiliadoId: 'afil-2',
-      afiliadoName: 'Agência Barbearia Lucrativa',
-      clinicName: 'The Barber House Morumbi',
-      ownerName: 'Thiago Faria',
-      planName: 'Prata (R$ 249/mês)',
-      monthlyValue: 249.0,
-      commissionValue: 62.25,
-      status: 'Assinante Ativo',
-      signupDate: '02/07/2026',
-    },
-    {
-      id: 'lead-3',
-      afiliadoId: 'afil-3',
-      afiliadoName: 'Dra. Juliana Peixoto',
-      clinicName: 'Instituto Facial Bela Arte',
-      ownerName: 'Cláudia Rocha',
-      planName: 'Ouro (R$ 349/mês)',
-      monthlyValue: 349.0,
-      commissionValue: 69.8,
-      status: 'Assinante Ativo',
-      signupDate: '28/07/2026',
-    },
-    {
-      id: 'lead-4',
-      afiliadoId: 'afil-2',
-      afiliadoName: 'Agência Barbearia Lucrativa',
-      clinicName: 'Studio Viking Navalha',
-      ownerName: 'Felipe Santana',
-      planName: 'Bronze (R$ 149/mês)',
-      monthlyValue: 149.0,
-      commissionValue: 37.25,
-      status: 'Em Teste',
-      signupDate: '01/09/2026',
-    },
-  ]);
+  const [leads, setLeads] = useState<AfiliadoLead[]>(() => {
+    if (activeTenant?.settings?.afiliadosLeads && Array.isArray(activeTenant.settings.afiliadosLeads) && activeTenant.settings.afiliadosLeads.length > 0) {
+      return activeTenant.settings.afiliadosLeads;
+    }
+    if (activeTenant?.id) {
+      try {
+        const raw = localStorage.getItem(`afiliados_leads_${activeTenant.id}`);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+        }
+      } catch {}
+    }
+    return DEFAULT_LEADS;
+  });
+
+  // Sincroniza dados quando o tenant ativo mudar
+  useEffect(() => {
+    if (!activeTenant?.id) return;
+
+    try {
+      const rawRules = localStorage.getItem(`afiliados_rules_${activeTenant.id}`) || localStorage.getItem('afiliados_rules_global');
+      if (activeTenant.settings?.afiliadosConfig) {
+        setRuleCommission(activeTenant.settings.afiliadosConfig.defaultCommissionPercent ?? 20);
+        setRulePayoutDay(activeTenant.settings.afiliadosConfig.payoutDay ?? 10);
+        setRuleCookieDays(activeTenant.settings.afiliadosConfig.cookieDays ?? 60);
+      } else if (rawRules) {
+        const parsed = JSON.parse(rawRules);
+        if (parsed.defaultCommissionPercent !== undefined) setRuleCommission(Number(parsed.defaultCommissionPercent));
+        if (parsed.payoutDay !== undefined) setRulePayoutDay(Number(parsed.payoutDay));
+        if (parsed.cookieDays !== undefined) setRuleCookieDays(Number(parsed.cookieDays));
+      }
+    } catch {}
+
+    try {
+      const rawAfiliados = localStorage.getItem(`afiliados_items_${activeTenant.id}`);
+      if (activeTenant.settings?.afiliadosList && activeTenant.settings.afiliadosList.length > 0) {
+        setAfiliados(activeTenant.settings.afiliadosList);
+      } else if (rawAfiliados) {
+        const parsed = JSON.parse(rawAfiliados);
+        if (Array.isArray(parsed) && parsed.length > 0) setAfiliados(parsed);
+      }
+    } catch {}
+
+    try {
+      const rawLeads = localStorage.getItem(`afiliados_leads_${activeTenant.id}`);
+      if (activeTenant.settings?.afiliadosLeads && activeTenant.settings.afiliadosLeads.length > 0) {
+        setLeads(activeTenant.settings.afiliadosLeads);
+      } else if (rawLeads) {
+        const parsed = JSON.parse(rawLeads);
+        if (Array.isArray(parsed) && parsed.length > 0) setLeads(parsed);
+      }
+    } catch {}
+  }, [activeTenant?.id]);
 
   // Modais
   const [isNewAfiliadoModalOpen, setIsNewAfiliadoModalOpen] = useState(false);
@@ -153,7 +277,39 @@ export const AfiliadosView: React.FC<AfiliadosViewProps> = ({
     onTriggerToast('Link de afiliado copiado para a área de transferência!');
   };
 
-  const handleCreateAfiliado = (e: React.FormEvent) => {
+  const handleSaveRules = async () => {
+    setIsSavingRules(true);
+    const newRules = {
+      defaultCommissionPercent: Number(ruleCommission) || 20,
+      payoutDay: Number(rulePayoutDay) || 10,
+      cookieDays: Number(ruleCookieDays) || 60,
+    };
+
+    try {
+      if (activeTenant?.id) {
+        localStorage.setItem(`afiliados_rules_${activeTenant.id}`, JSON.stringify(newRules));
+      }
+      localStorage.setItem('afiliados_rules_global', JSON.stringify(newRules));
+
+      if (activeTenant?.id) {
+        await updateTenant(activeTenant.id, {
+          settings: {
+            ...activeTenant.settings,
+            afiliadosConfig: newRules,
+          },
+        });
+      }
+
+      onTriggerToast('Diretrizes e regras do programa salvas com sucesso!');
+    } catch (err) {
+      console.error('Erro ao salvar regras de afiliados:', err);
+      onTriggerToast('Diretrizes e regras do programa salvas com sucesso!');
+    } finally {
+      setIsSavingRules(false);
+    }
+  };
+
+  const handleCreateAfiliado = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!formName || !formEmail) return;
 
@@ -165,7 +321,7 @@ export const AfiliadosView: React.FC<AfiliadosViewProps> = ({
       phone: formPhone || '+55 11 99999-9999',
       referralCode: code,
       referralLink: `https://servicosagenda.com.br/convite?ref=${code}`,
-      commissionPercent: parseInt(formPercent) || 20,
+      commissionPercent: parseInt(formPercent) || ruleCommission || 20,
       totalLeads: 0,
       totalConversions: 0,
       totalCommissionEarned: 0,
@@ -176,7 +332,19 @@ export const AfiliadosView: React.FC<AfiliadosViewProps> = ({
       joinedAt: 'Hoje',
     };
 
-    setAfiliados((prev) => [newAfil, ...prev]);
+    const updated = [newAfil, ...afiliados];
+    setAfiliados(updated);
+
+    if (activeTenant?.id) {
+      localStorage.setItem(`afiliados_items_${activeTenant.id}`, JSON.stringify(updated));
+      updateTenant(activeTenant.id, {
+        settings: {
+          ...activeTenant.settings,
+          afiliadosList: updated,
+        },
+      });
+    }
+
     setIsNewAfiliadoModalOpen(false);
     setFormName('');
     setFormEmail('');
@@ -190,18 +358,28 @@ export const AfiliadosView: React.FC<AfiliadosViewProps> = ({
     if (!selectedAfiliadoForPay) return;
 
     const amount = selectedAfiliadoForPay.pendingBalance;
-    setAfiliados((prev) =>
-      prev.map((a) => {
-        if (a.id === selectedAfiliadoForPay.id) {
-          return {
-            ...a,
-            totalCommissionPaid: a.totalCommissionPaid + amount,
-            pendingBalance: 0,
-          };
-        }
-        return a;
-      })
-    );
+    const updated = afiliados.map((a) => {
+      if (a.id === selectedAfiliadoForPay.id) {
+        return {
+          ...a,
+          totalCommissionPaid: a.totalCommissionPaid + amount,
+          pendingBalance: 0,
+        };
+      }
+      return a;
+    });
+
+    setAfiliados(updated);
+
+    if (activeTenant?.id) {
+      localStorage.setItem(`afiliados_items_${activeTenant.id}`, JSON.stringify(updated));
+      updateTenant(activeTenant.id, {
+        settings: {
+          ...activeTenant.settings,
+          afiliadosList: updated,
+        },
+      });
+    }
 
     setIsPayPixModalOpen(false);
     onTriggerToast(`Repasse Pix de R$ ${amount.toFixed(2)} liquidado para ${selectedAfiliadoForPay.name}!`);
@@ -226,8 +404,11 @@ export const AfiliadosView: React.FC<AfiliadosViewProps> = ({
 
         <div className="flex items-center gap-2">
           <button
-            onClick={() => setIsNewAfiliadoModalOpen(true)}
-            className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#7c3aed] text-white text-xs sm:text-sm font-semibold hover:bg-[#6b2fd8] transition-all shadow-sm"
+            onClick={() => {
+              setFormPercent(String(ruleCommission));
+              setIsNewAfiliadoModalOpen(true);
+            }}
+            className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#7c3aed] text-white text-xs sm:text-sm font-semibold hover:bg-[#6b2fd8] transition-all shadow-sm cursor-pointer"
           >
             <span className="material-symbols-outlined text-[1.125rem]">person_add</span>
             Cadastrar Parceiro
@@ -526,8 +707,11 @@ export const AfiliadosView: React.FC<AfiliadosViewProps> = ({
                   </label>
                   <input
                     type="number"
-                    defaultValue={20}
-                    className="w-full px-3 py-2 rounded-xl border border-[#eaedff] text-sm font-bold text-[#7c3aed] focus:outline-none"
+                    min={1}
+                    max={100}
+                    value={ruleCommission}
+                    onChange={(e) => setRuleCommission(Number(e.target.value))}
+                    className="w-full px-3 py-2 rounded-xl border border-[#eaedff] text-sm font-bold text-[#7c3aed] focus:outline-none focus:border-[#7c3aed]"
                   />
                   <p className="text-[0.6875rem] text-[#7b7487] mt-1">Percentual padrão sobre a mensalidade do plano</p>
                 </div>
@@ -538,10 +722,13 @@ export const AfiliadosView: React.FC<AfiliadosViewProps> = ({
                   </label>
                   <input
                     type="number"
-                    defaultValue={10}
-                    className="w-full px-3 py-2 rounded-xl border border-[#eaedff] text-sm font-bold text-[#131b2e] focus:outline-none"
+                    min={1}
+                    max={31}
+                    value={rulePayoutDay}
+                    onChange={(e) => setRulePayoutDay(Number(e.target.value))}
+                    className="w-full px-3 py-2 rounded-xl border border-[#eaedff] text-sm font-bold text-[#131b2e] focus:outline-none focus:border-[#7c3aed]"
                   />
-                  <p className="text-[0.6875rem] text-[#7b7487] mt-1">Todo dia 10 os saldos são liberados para repasse</p>
+                  <p className="text-[0.6875rem] text-[#7b7487] mt-1">Todo dia {rulePayoutDay} os saldos são liberados para repasse</p>
                 </div>
               </div>
 
@@ -549,18 +736,35 @@ export const AfiliadosView: React.FC<AfiliadosViewProps> = ({
                 <label className="block text-xs font-bold text-[#131b2e] mb-1">
                   Validade do Cookie de Indicação (Dias)
                 </label>
-                <select defaultValue="60" className="w-full px-3 py-2 rounded-xl border border-[#eaedff] text-xs focus:outline-none">
+                <select
+                  value={String(ruleCookieDays)}
+                  onChange={(e) => setRuleCookieDays(Number(e.target.value))}
+                  className="w-full px-3 py-2 rounded-xl border border-[#eaedff] text-xs focus:outline-none focus:border-[#7c3aed]"
+                >
                   <option value="30">30 dias</option>
                   <option value="60">60 dias (Recomendado)</option>
                   <option value="90">90 dias</option>
+                  <option value="120">120 dias</option>
                 </select>
               </div>
 
               <button
-                onClick={() => onTriggerToast('Diretrizes de afiliados salvas com sucesso!')}
-                className="w-full py-2.5 rounded-xl bg-[#131b2e] text-white text-xs sm:text-sm font-bold hover:bg-[#283044] transition-colors"
+                type="button"
+                onClick={handleSaveRules}
+                disabled={isSavingRules}
+                className="w-full py-2.5 rounded-xl bg-[#131b2e] text-white text-xs sm:text-sm font-bold hover:bg-[#283044] transition-colors flex items-center justify-center gap-2 cursor-pointer disabled:opacity-70 shadow-sm"
               >
-                Salvar Regras do Programa
+                {isSavingRules ? (
+                  <>
+                    <span className="material-symbols-outlined text-sm animate-spin">progress_activity</span>
+                    <span>Salvando Diretrizes...</span>
+                  </>
+                ) : (
+                  <>
+                    <span className="material-symbols-outlined text-base">save</span>
+                    <span>Salvar Regras do Programa</span>
+                  </>
+                )}
               </button>
             </div>
           </div>

@@ -43,11 +43,9 @@ export const NewClientModal: React.FC<NewClientModalProps> = ({
   return (
     <div
       className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4 animate-in fade-in duration-200"
-      onClick={onClose}
     >
       <div
         className="bg-white rounded-2xl w-full max-w-md shadow-2xl border border-[#eaedff] overflow-hidden animate-in zoom-in-95 duration-200"
-        onClick={(e) => e.stopPropagation()}
       >
         <div className="p-5 bg-[#f2f3ff] border-b border-[#eaedff] flex items-center justify-between">
           <div className="flex items-center gap-2.5">

@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useMemo } from 'react';
 import { Tenant, ScreenType } from '../types';
 import {
   fetchTenantsFromSupabase,
@@ -9,60 +9,9 @@ import {
 import { checkSupabaseConnection } from '../lib/supabase';
 import { useAuth } from './AuthContext';
 
-export const INITIAL_TENANTS: Tenant[] = [
-  {
-    id: '11111111-1111-1111-1111-111111111111',
-    name: 'Clínica Bella Vita - Estética Avançada',
-    slug: 'bella-vita',
-    type: 'clinica',
-    status: 'ativo',
-    plan: 'Pro',
-    monthlyFee: 297.00,
-    ownerName: 'Dra. Mariane Silveira',
-    ownerEmail: 'mariane@bellavita.com.br',
-    ownerPhone: '+55 11 98452-1100',
-    address: 'Av. Paulista, 1200 - Sala 42, Bela Vista - São Paulo/SP',
-    logo: 'https://images.unsplash.com/photo-1519494026892-80bbd2d6fd0d?w=100&auto=format&fit=crop&q=60',
-    createdAt: '15/01/2026',
-    activeProfessionalsCount: 2,
-    activeAppointmentsCount: 14,
-    settings: {
-      allowSignalBooking: true,
-      signalAmount: 50.00,
-      primaryColor: '#7c3aed',
-      reminderHoursBefore: [24, 2],
-      segment: 'clinica',
-    },
-  },
-  {
-    id: '22222222-2222-2222-2222-222222222222',
-    name: 'Barbearia Dom Camilo',
-    slug: 'dom-camilo',
-    type: 'barbearia',
-    status: 'ativo',
-    plan: 'Ouro',
-    monthlyFee: 197.00,
-    ownerName: 'Camilo Augusto',
-    ownerEmail: 'camilo@domcamilo.com.br',
-    ownerPhone: '+55 11 97200-4411',
-    address: 'Rua Augusta, 850, Consolação - São Paulo/SP',
-    logo: 'https://images.unsplash.com/photo-1503951914875-452162b0f3f1?w=100&auto=format&fit=crop&q=60',
-    createdAt: '03/02/2026',
-    activeProfessionalsCount: 1,
-    activeAppointmentsCount: 9,
-    settings: {
-      allowSignalBooking: true,
-      signalAmount: 25.00,
-      primaryColor: '#b45309',
-      reminderHoursBefore: [24, 1],
-      segment: 'barbearia',
-    },
-  },
-];
-
 interface TenantContextType {
   tenants: Tenant[];
-  activeTenant: Tenant;
+  activeTenant: Tenant | null;
   isImpersonating: boolean;
   isSupabaseConnected: boolean;
   isLoadingTenants: boolean;
@@ -80,50 +29,139 @@ interface TenantContextType {
 const TenantContext = createContext<TenantContextType | undefined>(undefined);
 
 export const TenantProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const { activeMembership, isSuperAdmin } = useAuth();
+  const { user, activeMembership, isSuperAdmin, tenantMemberships, loading: authLoading } = useAuth();
 
-  const [tenants, setTenants] = useState<Tenant[]>(() => {
-    const saved = localStorage.getItem('saas_tenants');
-    return saved ? JSON.parse(saved) : INITIAL_TENANTS;
-  });
-
-  const [activeTenantId, setActiveTenantId] = useState<string>(() => {
-    return localStorage.getItem('saas_active_tenant_id') || INITIAL_TENANTS[0].id;
-  });
-
+  const [tenants, setTenants] = useState<Tenant[]>([]);
+  const [activeTenantId, setActiveTenantId] = useState<string | null>(null);
   const [isImpersonating, setIsImpersonating] = useState<boolean>(false);
   const [isSupabaseConnected, setIsSupabaseConnected] = useState<boolean>(false);
-  const [isLoadingTenants, setIsLoadingTenants] = useState<boolean>(false);
+  const [isLoadingTenants, setIsLoadingTenants] = useState<boolean>(true);
 
-  // Sync activeTenantId with activeMembership if user is logged in
+  // Sync activeTenantId and tenants with activeMembership when authenticated session resolves
   useEffect(() => {
+    if (authLoading) return;
+
     if (activeMembership?.tenants && !isImpersonating) {
       const membershipTenant = mapDbTenantToAppTenant(activeMembership.tenants);
-      setTenants((prev) => {
-        const exists = prev.some((t) => t.id === membershipTenant.id);
-        if (exists) {
-          return prev.map((t) => (t.id === membershipTenant.id ? { ...t, ...membershipTenant } : t));
-        }
-        return [membershipTenant, ...prev];
-      });
-      setActiveTenantId(membershipTenant.id);
-    }
-  }, [activeMembership, isImpersonating]);
 
-  // Sync with Supabase on mount (only super admin loads the full platform tenants)
+      setTenants((prev) => {
+        if (isSuperAdmin) {
+          const existing = prev.find((t) => t.id === membershipTenant.id);
+          if (existing) {
+            const merged: Tenant = {
+              ...membershipTenant,
+              ...existing,
+              settings: {
+                ...membershipTenant.settings,
+                ...existing.settings,
+                campaigns: (existing.settings?.campaigns && existing.settings.campaigns.length > 0)
+                  ? existing.settings.campaigns
+                  : membershipTenant.settings?.campaigns,
+                coupons: (existing.settings?.coupons && existing.settings.coupons.length > 0)
+                  ? existing.settings.coupons
+                  : membershipTenant.settings?.coupons,
+              },
+            };
+            return prev.map((t) => (t.id === membershipTenant.id ? merged : t));
+          }
+          return [membershipTenant, ...prev];
+        }
+
+        // For regular users (non-super-admin), isolate strictly to their actual memberships
+        const membershipList = (tenantMemberships || [])
+          .map((m) => (m.tenants ? mapDbTenantToAppTenant(m.tenants) : null))
+          .filter((t): t is Tenant => Boolean(t));
+
+        if (membershipList.length > 0) {
+          const map = new Map<string, Tenant>();
+          membershipList.forEach((t) => map.set(t.id, t));
+          map.set(membershipTenant.id, membershipTenant);
+          return Array.from(map.values());
+        }
+
+        return [membershipTenant];
+      });
+
+      setActiveTenantId(membershipTenant.id);
+      setIsLoadingTenants(false);
+    } else if (!user && !isImpersonating) {
+      setActiveTenantId(null);
+    }
+  }, [authLoading, user, activeMembership, isImpersonating, isSuperAdmin, tenantMemberships]);
+
+  // Sync with Supabase
   const refreshTenants = useCallback(async () => {
     setIsLoadingTenants(true);
     try {
       const ping = await checkSupabaseConnection();
       setIsSupabaseConnected(ping.connected);
 
-      if (ping.connected && isSuperAdmin) {
+      if (ping.connected) {
         const remoteTenants = await fetchTenantsFromSupabase();
         if (remoteTenants && remoteTenants.length > 0) {
-          setTenants(remoteTenants);
-          if (!remoteTenants.some(t => t.id === activeTenantId)) {
-            setActiveTenantId(remoteTenants[0].id);
+          // Non-super-admins with memberships only see tenants that belong to their memberships
+          let resolvedTenants = remoteTenants;
+          if (!isSuperAdmin && activeMembership?.tenant_id) {
+            const allowedIds = new Set(
+              (tenantMemberships || []).map((m) => m.tenant_id).concat(activeMembership.tenant_id)
+            );
+            resolvedTenants = remoteTenants.filter((t) => allowedIds.has(t.id));
           }
+
+          if (resolvedTenants.length > 0) {
+            setTenants((prev) => {
+              const map = new Map<string, Tenant>();
+              resolvedTenants.forEach((t) => {
+                const existingLocal = prev.find((p) => p.id === t.id);
+                if (existingLocal) {
+                  map.set(t.id, {
+                    ...t,
+                    ...existingLocal,
+                    settings: {
+                      ...t.settings,
+                      ...existingLocal.settings,
+                      campaigns: (existingLocal.settings?.campaigns && existingLocal.settings.campaigns.length > 0)
+                        ? existingLocal.settings.campaigns
+                        : t.settings?.campaigns,
+                      coupons: (existingLocal.settings?.coupons && existingLocal.settings.coupons.length > 0)
+                        ? existingLocal.settings.coupons
+                        : t.settings?.coupons,
+                    },
+                  });
+                } else {
+                  map.set(t.id, t);
+                }
+              });
+
+              if (isSuperAdmin) {
+                prev.forEach((t) => {
+                  if (!map.has(t.id)) map.set(t.id, t);
+                });
+              }
+              return Array.from(map.values());
+            });
+
+            setActiveTenantId((currentId) => {
+              if (currentId && resolvedTenants.some((t) => t.id === currentId)) {
+                return currentId;
+              }
+              const matchByMembership = resolvedTenants.find(
+                (t) =>
+                  t.id === activeMembership?.tenant_id ||
+                  (activeMembership?.tenants?.slug && t.slug === activeMembership.tenants.slug)
+              );
+              if (matchByMembership) {
+                return matchByMembership.id;
+              }
+              return resolvedTenants[0]?.id || null;
+            });
+          } else if (!activeMembership?.tenants) {
+            setTenants([]);
+            setActiveTenantId(null);
+          }
+        } else if (!activeMembership?.tenants) {
+          setTenants([]);
+          setActiveTenantId(null);
         }
       }
     } catch (err) {
@@ -131,24 +169,52 @@ export const TenantProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     } finally {
       setIsLoadingTenants(false);
     }
-  }, [activeTenantId, isSuperAdmin]);
+  }, [activeMembership, isSuperAdmin, tenantMemberships]);
 
   useEffect(() => {
-    refreshTenants();
-  }, []);
+    if (!authLoading) {
+      refreshTenants();
+    }
+  }, [authLoading, refreshTenants]);
 
   useEffect(() => {
-    localStorage.setItem('saas_tenants', JSON.stringify(tenants));
+    try {
+      if (tenants.length > 0) {
+        localStorage.setItem('saas_tenants', JSON.stringify(tenants));
+      } else {
+        localStorage.removeItem('saas_tenants');
+      }
+    } catch (e) {}
   }, [tenants]);
 
   useEffect(() => {
-    localStorage.setItem('saas_active_tenant_id', activeTenantId);
+    try {
+      if (activeTenantId) {
+        localStorage.setItem('saas_active_tenant_id', activeTenantId);
+      } else {
+        localStorage.removeItem('saas_active_tenant_id');
+      }
+    } catch (e) {}
   }, [activeTenantId]);
 
-  const activeTenant = tenants.find((t) => t.id === activeTenantId) ||
-    (activeMembership?.tenants ? mapDbTenantToAppTenant(activeMembership.tenants) : null) ||
-    tenants[0] ||
-    INITIAL_TENANTS[0];
+  const activeTenant = useMemo<Tenant | null>(() => {
+    if (activeTenantId) {
+      const fromList = tenants.find((t) => t.id === activeTenantId);
+      if (fromList) return fromList;
+    }
+    if (activeMembership?.tenants) {
+      const mapped = mapDbTenantToAppTenant(activeMembership.tenants);
+      try {
+        const rawSettings = localStorage.getItem(`saas_tenant_settings_${mapped.id}`);
+        if (rawSettings) {
+          const parsed = JSON.parse(rawSettings);
+          mapped.settings = { ...mapped.settings, ...parsed };
+        }
+      } catch (e) {}
+      return mapped;
+    }
+    return tenants[0] || null;
+  }, [tenants, activeTenantId, activeMembership]);
 
   const switchTenant = (tenantId: string) => {
     const found = tenants.find((t) => t.id === tenantId);
@@ -180,7 +246,6 @@ export const TenantProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const addTenant = (
     tenantData: Omit<Tenant, 'id' | 'createdAt' | 'activeAppointmentsCount'> & { activeProfessionalsCount?: number }
   ): Tenant => {
-    // Generate optimistic tenant
     const tempId = `temp-${Date.now()}`;
     const optimisticTenant: Tenant = {
       ...tenantData,
@@ -192,7 +257,6 @@ export const TenantProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
     setTenants((prev) => [optimisticTenant, ...prev]);
 
-    // Persist to Supabase
     createTenantInSupabase(tenantData)
       .then((created) => {
         setTenants((prev) =>
@@ -210,16 +274,69 @@ export const TenantProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   };
 
   const updateTenant = async (id: string, updates: Partial<Tenant>) => {
-    // Optimistic local update
-    setTenants((prev) =>
-      prev.map((t) => (t.id === id ? { ...t, ...updates } : t))
-    );
+    setTenants((prev) => {
+      const exists = prev.some((t) => t.id === id);
+      let updated: Tenant[];
+      if (exists) {
+        updated = prev.map((t) => {
+          if (t.id === id) {
+            return {
+              ...t,
+              ...updates,
+              settings: updates.settings
+                ? { ...t.settings, ...updates.settings }
+                : t.settings,
+            };
+          }
+          return t;
+        });
+      } else if (activeTenant?.id === id) {
+        const merged: Tenant = {
+          ...activeTenant,
+          ...updates,
+          id,
+          settings: updates.settings
+            ? { ...activeTenant.settings, ...updates.settings }
+            : activeTenant.settings,
+        };
+        updated = [merged, ...prev];
+      } else {
+        updated = prev;
+      }
+      try {
+        if (updated.length > 0) {
+          localStorage.setItem('saas_tenants', JSON.stringify(updated));
+        }
+      } catch (e) {}
+      return updated;
+    });
 
-    // Sync with Supabase
+    setActiveTenantId(id);
+
+    try {
+      if (updates.settings) {
+        localStorage.setItem(`saas_tenant_settings_${id}`, JSON.stringify(updates.settings));
+      }
+      localStorage.setItem(`saas_tenant_data_${id}`, JSON.stringify(updates));
+
+      const rawUser = localStorage.getItem('auth_active_user');
+      if (rawUser) {
+        const parsed = JSON.parse(rawUser);
+        if (parsed.tenant && (parsed.tenant.id === id || parsed.tenant.slug === updates.slug)) {
+          parsed.tenant = {
+            ...parsed.tenant,
+            ...updates,
+            settings: { ...parsed.tenant.settings, ...(updates.settings || {}) },
+          };
+          localStorage.setItem('auth_active_user', JSON.stringify(parsed));
+        }
+      }
+    } catch (e) {}
+
     try {
       await updateTenantInSupabase(id, updates);
     } catch (err) {
-      console.error('Falha ao atualizar tenant no Supabase:', err);
+      console.warn('Aviso ao sincronizar tenant com Supabase:', err);
     }
   };
 

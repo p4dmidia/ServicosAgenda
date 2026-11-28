@@ -2,7 +2,6 @@ import React, { createContext, useContext, useState, useEffect, useCallback } fr
 import { User, Session, AuthChangeEvent } from '@supabase/supabase-js';
 import { supabase } from '../lib/supabase';
 import { Database } from '../types/database.types';
-import { INITIAL_TENANTS } from './TenantContext';
 import { provisionNewCompanyTenant } from '../services/tenantService';
 
 export type TenantRow = Database['public']['Tables']['tenants']['Row'];
@@ -119,6 +118,73 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             created_at: row.created_at,
             tenants: row.tenants as TenantRow | null,
           }));
+
+        // Se o usuário não for Super Admin e possuir mais de 1 membership, filtramos empresas espúrias
+        if (!isAdmin && formattedMemberships.length > 1) {
+          const userMeta = (await supabase.auth.getUser())?.data?.user?.user_metadata || {};
+          const registeredBusinessName = (userMeta.business_name || '').toLowerCase().trim();
+
+          // Prioriza as empresas legítimas do usuário (por email do dono ou pelo nome cadastrado)
+          const validMemberships = formattedMemberships.filter((m) => {
+            const tenantOwnerEmail = (m.tenants?.owner_email || '').toLowerCase().trim();
+            const tenantName = (m.tenants?.name || '').toLowerCase().trim();
+            const currentEmail = (emailToCheck || '').toLowerCase().trim();
+
+            const isDemoTenant = m.tenant_id === '11111111-1111-1111-1111-111111111111' || 
+                                 m.tenant_id === '22222222-2222-2222-2222-222222222222';
+            const isMismatchedDemo = tenantName.includes('barbearia do zé') || 
+                                     tenantName.includes('dom camilo') || 
+                                     tenantName.includes('bella vita');
+
+            if (registeredBusinessName && registeredBusinessName !== 'barbearia do zé' && isMismatchedDemo) {
+              return false;
+            }
+            if (isDemoTenant) {
+              return false;
+            }
+            if (tenantOwnerEmail && currentEmail && tenantOwnerEmail === currentEmail) {
+              return true;
+            }
+            if (registeredBusinessName && tenantName === registeredBusinessName) {
+              return true;
+            }
+            return false;
+          });
+
+          if (validMemberships.length > 0) {
+            // Remove do banco de dados os vínculos espúrios encontrados
+            const spurious = formattedMemberships.filter((m) => !validMemberships.some((v) => v.id === m.id));
+            if (spurious.length > 0) {
+              const spuriousIds = spurious.map((s) => s.id);
+              (async () => {
+                try {
+                  await supabase.from('tenant_members').delete().in('id', spuriousIds);
+                  console.log('Removidos vínculos espúrios de tenant_members:', spuriousIds);
+                } catch (e) {}
+              })();
+            }
+
+            // Deduplica por nome normalizado da empresa para evitar duplicatas da mesma empresa
+            const uniqueByName = new Map<string, TenantMembership>();
+            validMemberships.forEach((m) => {
+              const key = (m.tenants?.name || m.tenant_id).toLowerCase().trim();
+              if (!uniqueByName.has(key)) {
+                uniqueByName.set(key, m);
+              }
+            });
+            formattedMemberships = Array.from(uniqueByName.values());
+          }
+        } else if (!isAdmin && formattedMemberships.length > 0) {
+          // Deduplica mesmo se houver apenas 1 ou mais
+          const uniqueByName = new Map<string, TenantMembership>();
+          formattedMemberships.forEach((m) => {
+            const key = (m.tenants?.name || m.tenant_id).toLowerCase().trim();
+            if (!uniqueByName.has(key)) {
+              uniqueByName.set(key, m);
+            }
+          });
+          formattedMemberships = Array.from(uniqueByName.values());
+        }
       }
 
       // If no membership found yet, check if there is an existing tenant where owner_email = emailToCheck or create/fallback
@@ -194,6 +260,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
                 ownerPhone: userMeta.phone || '',
               });
 
+              // Merge any saved settings from user metadata into created tenant
+              const finalSettings = {
+                ...createdTenant.settings,
+                ...(userMeta.tenant_settings || {}),
+              };
+
               formattedMemberships = [
                 {
                   id: `membership-${createdTenant.id}`,
@@ -205,7 +277,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
                     id: createdTenant.id,
                     name: createdTenant.name,
                     slug: createdTenant.slug,
-                    segment: createdTenant.type,
+                    segment: createdTenant.type as any,
                     status: createdTenant.status,
                     plan: createdTenant.plan,
                     monthly_fee: createdTenant.monthlyFee,
@@ -214,7 +286,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
                     owner_phone: createdTenant.ownerPhone,
                     address: createdTenant.address,
                     logo_url: createdTenant.logo,
-                    settings: createdTenant.settings as any,
+                    settings: finalSettings as any,
                     created_at: new Date().toISOString(),
                     updated_at: new Date().toISOString(),
                   } as any,
@@ -300,6 +372,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
         if (event === 'PASSWORD_RECOVERY') {
           setIsPasswordRecovery(true);
+        }
+
+        // Token refreshed in the background upon tab switch: session is updated,
+        // but user roles and memberships haven't changed. Do not re-fetch to avoid UI resets.
+        if (event === 'TOKEN_REFRESHED') {
+          setLoading(false);
+          return;
         }
 
         if (newSession?.user) {
@@ -456,33 +535,38 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (accountType === 'cliente') {
         try {
           const targetTenantId = payload.tenantId || 
-            (typeof window !== 'undefined' ? localStorage.getItem('saas_active_tenant_id') : null) || 
-            '11111111-1111-1111-1111-111111111111';
+            (typeof window !== 'undefined' ? localStorage.getItem('saas_active_tenant_id') : null);
 
-          await supabase.from('clients').insert({
-            tenant_id: targetTenantId,
-            user_id: newUser.id,
-            name: payload.name.trim(),
-            email: email,
-            phone: payload.phone?.trim() || '+5511999990000',
-          });
+          if (targetTenantId) {
+            await supabase.from('clients').insert({
+              tenant_id: targetTenantId,
+              user_id: newUser.id,
+              name: payload.name.trim(),
+              email: email,
+              phone: payload.phone?.trim() || '+5511999990000',
+            });
+          }
         } catch (cErr) {
           console.warn('Aviso ao criar registro de cliente:', cErr);
         }
       } else {
-        // Empresa account: provision real tenant in DB immediately
-        try {
-          await provisionNewCompanyTenant({
-            userId: newUser.id,
-            businessName: payload.businessName?.trim() || payload.name.trim(),
-            segment: payload.businessSegment || 'barbearia',
-            ownerName: payload.name.trim(),
-            ownerEmail: email,
-            ownerPhone: payload.phone?.trim() || '',
-          });
-        } catch (tErr) {
-          console.warn('Aviso ao provisionar tenant no cadastro:', tErr);
+        // If email confirmation is required, there is no authenticated session yet to call the RPC
+        if (!data.session) {
+          return {
+            success: true,
+            message: 'Cadastro realizado com sucesso! Verifique seu e-mail para confirmar a conta e concluir o acesso.',
+          };
         }
+
+        // Empresa account: provision real tenant in DB immediately via RPC and propagate errors
+        await provisionNewCompanyTenant({
+          userId: newUser.id,
+          businessName: payload.businessName?.trim() || payload.name.trim(),
+          segment: payload.businessSegment || 'outro',
+          ownerName: payload.name.trim(),
+          ownerEmail: email,
+          ownerPhone: payload.phone?.trim() || '',
+        });
       }
 
       // Refresh permissions immediately
@@ -498,7 +582,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
-  // Sign out
+      // Sign out
   const signOut = async () => {
     try {
       await supabase.auth.signOut();
@@ -512,7 +596,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setClientProfile(null);
       setActiveTenantId(null);
       setIsPasswordRecovery(false);
-      localStorage.removeItem('saas_active_membership_tenant_id');
+      try {
+        localStorage.removeItem('saas_active_membership_tenant_id');
+        localStorage.removeItem('saas_active_tenant_id');
+        localStorage.removeItem('saas_tenants');
+        localStorage.removeItem('auth_active_user');
+      } catch (e) {}
     }
   };
 

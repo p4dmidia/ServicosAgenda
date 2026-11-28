@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { useTenant } from '../context/TenantContext';
 import { Client, Appointment, FidelidadeConfig, FidelidadeClientSummary, FidelidadeTransaction } from '../types';
 
@@ -15,23 +15,41 @@ export const FidelidadeView: React.FC<FidelidadeViewProps> = ({
   onTriggerToast,
   onOpenWhatsAppChat,
 }) => {
-  const { activeTenant } = useTenant();
+  const { activeTenant, updateTenant } = useTenant();
   const [activeTab, setActiveTab] = useState<'carteira' | 'extrato' | 'regras'>('carteira');
   const [searchTerm, setSearchTerm] = useState('');
 
   // Config do Programa
   const [config, setConfig] = useState<FidelidadeConfig>({
     active: true,
-    cashbackPercent: 5, // 5% de volta padrão
-    pointsPerReal: 1,   // 1 ponto por R$ 1 gasto
+    cashbackPercent: 5,
+    pointsPerReal: 1,
     pointValueInReais: 0.05,
     expiryMonths: 6,
   });
+  const [isSavingRules, setIsSavingRules] = useState(false);
 
   // Manual Adjustments State
   const [manualAdjustments, setManualAdjustments] = useState<
     Record<string, { cashbackDelta: number; pointsDelta: number; redeemedDelta: number; earnedDelta: number }>
   >({});
+
+  // Sync with activeTenant settings and localStorage fallback
+  useEffect(() => {
+    if (activeTenant?.settings) {
+      if (activeTenant.settings.loyaltyConfig) {
+        setConfig(activeTenant.settings.loyaltyConfig);
+      } else {
+        try {
+          const raw = localStorage.getItem(`loyalty_config_${activeTenant.id}`);
+          if (raw) setConfig(JSON.parse(raw));
+        } catch {}
+      }
+      if (activeTenant.settings.loyaltyAdjustments) {
+        setManualAdjustments(activeTenant.settings.loyaltyAdjustments);
+      }
+    }
+  }, [activeTenant]);
 
   const [manualTransactions, setManualTransactions] = useState<FidelidadeTransaction[]>([]);
 
@@ -41,6 +59,29 @@ export const FidelidadeView: React.FC<FidelidadeViewProps> = ({
   const [manualOperationType, setManualOperationType] = useState<'CREDITO' | 'RESGATE'>('CREDITO');
   const [manualCashbackAmount, setManualCashbackAmount] = useState('20');
   const [manualReason, setManualReason] = useState('Bônus de fidelidade / cortesia');
+
+  const handleSaveRules = async () => {
+    if (!activeTenant?.id) return;
+    setIsSavingRules(true);
+    try {
+      try {
+        localStorage.setItem(`loyalty_config_${activeTenant.id}`, JSON.stringify(config));
+      } catch {}
+
+      await updateTenant(activeTenant.id, {
+        settings: {
+          ...activeTenant.settings,
+          loyaltyConfig: config,
+        },
+      });
+      onTriggerToast('Parâmetros do programa de fidelidade salvos com sucesso!');
+    } catch (err) {
+      console.warn('Erro ao salvar regras de fidelidade:', err);
+      onTriggerToast('Erro ao salvar regras.');
+    } finally {
+      setIsSavingRules(false);
+    }
+  };
 
   // Compute Fidelidade Client Summaries dynamically from Real Database
   const clientsFidelidade = useMemo<FidelidadeClientSummary[]>(() => {
@@ -133,7 +174,7 @@ export const FidelidadeView: React.FC<FidelidadeViewProps> = ({
   const handleNotifyClientWhatsApp = (client: FidelidadeClientSummary) => {
     const msg = `Olá *${client.clientName.split(' ')[0]}*, tudo bem? Você tem *R$ ${client.cashbackBalance.toFixed(
       2
-    )}* em cashback e *${client.pointsBalance} pontos* disponíveis aqui na *${activeTenant.name}*! Que tal aproveitar no seu próximo procedimento esta semana? Responda aqui para agendarmos seu horário! ✨`;
+    )}* em cashback e *${client.pointsBalance} pontos* disponíveis aqui na *${activeTenant?.name || 'nossa empresa'}*! Que tal aproveitar no seu próximo procedimento esta semana? Responda aqui para agendarmos seu horário! ✨`;
 
     if (onOpenWhatsAppChat) {
       onOpenWhatsAppChat(client.clientPhone, client.clientName);
@@ -161,30 +202,30 @@ export const FidelidadeView: React.FC<FidelidadeViewProps> = ({
     const multiplier = manualOperationType === 'CREDITO' ? 1 : -1;
     const pointsDelta = Math.round(amount * 10) * multiplier;
 
-    setManualAdjustments((prev) => {
-      const current = prev[targetClient.clientId] || {
-        cashbackDelta: 0,
-        pointsDelta: 0,
-        redeemedDelta: 0,
-        earnedDelta: 0,
-      };
+    const current = manualAdjustments[targetClient.clientId] || {
+      cashbackDelta: 0,
+      pointsDelta: 0,
+      redeemedDelta: 0,
+      earnedDelta: 0,
+    };
 
-      return {
-        ...prev,
-        [targetClient.clientId]: {
-          cashbackDelta: current.cashbackDelta + amount * multiplier,
-          pointsDelta: current.pointsDelta + pointsDelta,
-          earnedDelta:
-            manualOperationType === 'CREDITO'
-              ? current.earnedDelta + amount
-              : current.earnedDelta,
-          redeemedDelta:
-            manualOperationType === 'RESGATE'
-              ? current.redeemedDelta + amount
-              : current.redeemedDelta,
-        },
-      };
-    });
+    const updatedAdj = {
+      ...manualAdjustments,
+      [targetClient.clientId]: {
+        cashbackDelta: current.cashbackDelta + amount * multiplier,
+        pointsDelta: current.pointsDelta + pointsDelta,
+        earnedDelta:
+          manualOperationType === 'CREDITO'
+            ? current.earnedDelta + amount
+            : current.earnedDelta,
+        redeemedDelta:
+          manualOperationType === 'RESGATE'
+            ? current.redeemedDelta + amount
+            : current.redeemedDelta,
+      },
+    };
+
+    setManualAdjustments(updatedAdj);
 
     const newTx: FidelidadeTransaction = {
       id: `tx-fid-${Date.now()}`,
@@ -206,10 +247,19 @@ export const FidelidadeView: React.FC<FidelidadeViewProps> = ({
         ? `Crédito de R$ ${amount.toFixed(2)} lançado para ${targetClient.clientName}!`
         : `Resgate de R$ ${amount.toFixed(2)} efetuado com sucesso!`
     );
+
+    if (activeTenant?.id) {
+      updateTenant(activeTenant.id, {
+        settings: {
+          ...activeTenant.settings,
+          loyaltyAdjustments: updatedAdj,
+        } as any,
+      }).catch((err) => console.warn('Aviso ao persistir fidelidade no Supabase:', err));
+    }
   };
 
   return (
-    <div className="space-y-6 animate-in fade-in duration-300">
+    <div className="space-y-6">
       {/* Top Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white p-5 rounded-2xl border border-[#eaedff] shadow-sm">
         <div>
@@ -557,7 +607,7 @@ export const FidelidadeView: React.FC<FidelidadeViewProps> = ({
           <div className="border-b border-[#eaedff] pb-4">
             <h3 className="text-base font-bold text-[#131b2e]">Parâmetros do Programa de Fidelidade</h3>
             <p className="text-xs text-[#7b7487] mt-0.5">
-              Personalize a porcentagem de cashback e regras de expiração para a empresa <b>{activeTenant.name}</b>.
+              Personalize a porcentagem de cashback e regras de expiração para a empresa <b>{activeTenant?.name || 'sua empresa'}</b>.
             </p>
           </div>
 
@@ -602,11 +652,19 @@ export const FidelidadeView: React.FC<FidelidadeViewProps> = ({
             </div>
 
             <button
-              onClick={() => onTriggerToast('Parâmetros do programa salvos com sucesso!')}
-              className="px-5 py-2.5 rounded-xl bg-[#7c3aed] text-white font-bold text-xs hover:bg-[#6b2fd8] transition-all"
+              onClick={handleSaveRules}
+              disabled={isSavingRules}
+              className="px-5 py-2.5 rounded-xl bg-[#7c3aed] text-white font-bold text-xs hover:bg-[#6b2fd8] transition-all cursor-pointer shadow-sm disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
               type="button"
             >
-              Salvar Regras
+              {isSavingRules ? (
+                <>
+                  <span className="w-3.5 h-3.5 border-2 border-white/30 border-t-white rounded-full animate-spin"></span>
+                  Salvando...
+                </>
+              ) : (
+                'Salvar Regras'
+              )}
             </button>
           </div>
         </div>

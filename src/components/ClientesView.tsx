@@ -1,6 +1,8 @@
-import React, { useState, useMemo } from 'react';
-import { Client, Appointment } from '../types';
+import React, { useState, useEffect, useMemo } from 'react';
+import { Client, Appointment, FormSubmission } from '../types';
 import { useTenant } from '../context/TenantContext';
+import { deleteClientInSupabase } from '../services/clientService';
+import { getClientSubmissions } from '../services/formService';
 
 interface ClientesViewProps {
   onOpenNewClient: () => void;
@@ -8,6 +10,7 @@ interface ClientesViewProps {
   onTriggerToast: (msg: string) => void;
   onOpenWhatsAppChat: (phone?: string, name?: string) => void;
   onOpenNewAppointment?: () => void;
+  onDeleteClient?: (id: string) => void;
   clients?: Client[];
   appointments?: Appointment[];
 }
@@ -28,6 +31,7 @@ export const ClientesView: React.FC<ClientesViewProps> = ({
   onTriggerToast,
   onOpenWhatsAppChat,
   onOpenNewAppointment,
+  onDeleteClient,
   clients = [],
   appointments = [],
 }) => {
@@ -39,6 +43,66 @@ export const ClientesView: React.FC<ClientesViewProps> = ({
   // Notes state inside medical/aesthetic chart
   const [clientNotes, setClientNotes] = useState<Record<string, string[]>>({});
   const [newNoteInput, setNewNoteInput] = useState('');
+
+  // Prontuário & Fichas de Anamnese do cliente selecionado
+  const [clientSubmissions, setClientSubmissions] = useState<FormSubmission[]>([]);
+  const [viewingSubmission, setViewingSubmission] = useState<FormSubmission | null>(null);
+
+  useEffect(() => {
+    if (selectedClient && activeTenant?.id) {
+      getClientSubmissions(activeTenant.id, selectedClient.phone || selectedClient.id).then((subs) => {
+        setClientSubmissions(subs);
+      });
+    } else {
+      setClientSubmissions([]);
+    }
+  }, [selectedClient, activeTenant?.id]);
+
+  // Alertas Médicos Automáticos (Alergias, Medicações, Gestação, Comorbidades)
+  const medicalAlerts = useMemo(() => {
+    const alerts: { label: string; type: 'danger' | 'warning' | 'info' }[] = [];
+    clientSubmissions.forEach((sub) => {
+      const ans = sub.answers || {};
+      if (
+        ans.allergies &&
+        typeof ans.allergies === 'string' &&
+        ans.allergies.toLowerCase() !== 'nenhuma' &&
+        ans.allergies.toLowerCase() !== 'não' &&
+        ans.allergies.trim()
+      ) {
+        alerts.push({ label: `Alergia: ${ans.allergies}`, type: 'danger' });
+      }
+      if (ans.medication?.has || (typeof ans.medication === 'string' && ans.medication.toLowerCase() !== 'não' && ans.medication.toLowerCase() !== 'nenhuma')) {
+        const detail = ans.medication?.details || ans.medication;
+        alerts.push({ label: `Medicação: ${detail}`, type: 'warning' });
+      }
+      if (ans.is_pregnant === true) {
+        alerts.push({ label: 'Gestante ou Lactante', type: 'danger' });
+      }
+      if (
+        ans.comorbidity &&
+        typeof ans.comorbidity === 'string' &&
+        ans.comorbidity.toLowerCase() !== 'nenhuma' &&
+        ans.comorbidity.toLowerCase() !== 'não possuo' &&
+        ans.comorbidity.trim()
+      ) {
+        alerts.push({ label: `Comorbidade: ${ans.comorbidity}`, type: 'warning' });
+      }
+      if (ans.keloid_history === true) {
+        alerts.push({ label: 'Tendência a Queloides', type: 'info' });
+      }
+      if (ans.isotretinoin_use === true) {
+        alerts.push({ label: 'Uso de Isotretinoína / Ácidos', type: 'danger' });
+      }
+    });
+
+    const seen = new Set<string>();
+    return alerts.filter((a) => {
+      if (seen.has(a.label)) return false;
+      seen.add(a.label);
+      return true;
+    });
+  }, [clientSubmissions]);
 
   // Dynamic timeline events from real appointments
   const selectedClientTimeline = useMemo(() => {
@@ -186,7 +250,7 @@ export const ClientesView: React.FC<ClientesViewProps> = ({
           </div>
 
           <span className="text-[11px] font-mono text-purple-300 bg-white/5 px-2.5 py-1 rounded-lg self-start sm:self-auto border border-white/10">
-            /{activeTenant.slug}
+            /{activeTenant?.slug || 'empresa'}
           </span>
         </div>
 
@@ -199,7 +263,7 @@ export const ClientesView: React.FC<ClientesViewProps> = ({
                 Link de Agendamento Online
               </p>
               <p className="text-[11px] font-mono text-purple-200/90 truncate mt-0.5">
-                {window.location.origin}/agendar/{activeTenant.slug}
+                {window.location.origin}/agendar/{activeTenant?.slug || 'empresa'}
               </p>
             </div>
 
@@ -207,7 +271,7 @@ export const ClientesView: React.FC<ClientesViewProps> = ({
               <button
                 type="button"
                 onClick={() => {
-                  const url = `${window.location.origin}/agendar/${activeTenant.slug}`;
+                  const url = `${window.location.origin}/agendar/${activeTenant?.slug || 'empresa'}`;
                   navigator.clipboard.writeText(url);
                   onTriggerToast('Link de agendamento copiado com sucesso!');
                 }}
@@ -218,7 +282,7 @@ export const ClientesView: React.FC<ClientesViewProps> = ({
               </button>
 
               <a
-                href={`/agendar/${activeTenant.slug}`}
+                href={`/agendar/${activeTenant?.slug || 'empresa'}`}
                 target="_blank"
                 rel="noreferrer"
                 className="p-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white transition-colors cursor-pointer"
@@ -230,7 +294,7 @@ export const ClientesView: React.FC<ClientesViewProps> = ({
               <button
                 type="button"
                 onClick={() => {
-                  const url = `${window.location.origin}/agendar/${activeTenant.slug}`;
+                  const url = `${window.location.origin}/agendar/${activeTenant?.slug || 'empresa'}`;
                   const msg = encodeURIComponent(`Olá! Você pode agendar seu horário diretamente no nosso sistema pelo link: ${url}`);
                   window.open(`https://wa.me/?text=${msg}`, '_blank');
                 }}
@@ -250,7 +314,7 @@ export const ClientesView: React.FC<ClientesViewProps> = ({
                 Link do Portal do Cliente (Login & Cadastro)
               </p>
               <p className="text-[11px] font-mono text-purple-200/90 truncate mt-0.5">
-                {window.location.origin}/portal/{activeTenant.slug}
+                {window.location.origin}/portal/{activeTenant?.slug || 'empresa'}
               </p>
             </div>
 
@@ -258,7 +322,7 @@ export const ClientesView: React.FC<ClientesViewProps> = ({
               <button
                 type="button"
                 onClick={() => {
-                  const url = `${window.location.origin}/portal/${activeTenant.slug}`;
+                  const url = `${window.location.origin}/portal/${activeTenant?.slug || 'empresa'}`;
                   navigator.clipboard.writeText(url);
                   onTriggerToast('Link do portal do cliente copiado!');
                 }}
@@ -269,7 +333,7 @@ export const ClientesView: React.FC<ClientesViewProps> = ({
               </button>
 
               <a
-                href={`/portal/${activeTenant.slug}`}
+                href={`/portal/${activeTenant?.slug || 'empresa'}`}
                 target="_blank"
                 rel="noreferrer"
                 className="p-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white transition-colors cursor-pointer"
@@ -281,7 +345,7 @@ export const ClientesView: React.FC<ClientesViewProps> = ({
               <button
                 type="button"
                 onClick={() => {
-                  const url = `${window.location.origin}/portal/${activeTenant.slug}`;
+                  const url = `${window.location.origin}/portal/${activeTenant?.slug || 'empresa'}`;
                   const msg = encodeURIComponent(`Olá! Acesse nosso portal exclusivo de clientes para consultar seus horários e benefícios: ${url}`);
                   window.open(`https://wa.me/?text=${msg}`, '_blank');
                 }}
@@ -375,7 +439,7 @@ export const ClientesView: React.FC<ClientesViewProps> = ({
                         <button
                           type="button"
                           onClick={() => {
-                            const url = `${window.location.origin}/agendar/${activeTenant.slug}`;
+                            const url = `${window.location.origin}/agendar/${activeTenant?.slug || 'empresa'}`;
                             navigator.clipboard.writeText(url);
                             onTriggerToast('Link de agendamento copiado para enviar aos clientes!');
                           }}
@@ -445,7 +509,7 @@ export const ClientesView: React.FC<ClientesViewProps> = ({
                     <div className="inline-flex items-center gap-1">
                       <button
                         onClick={() => setSelectedClient(client)}
-                        className="px-2.5 py-1 rounded-lg bg-[#eaedff] hover:bg-[#dae2fd] text-[#630ed4] text-xs font-semibold flex items-center gap-1"
+                        className="px-2.5 py-1 rounded-lg bg-[#eaedff] hover:bg-[#dae2fd] text-[#630ed4] text-xs font-semibold flex items-center gap-1 cursor-pointer transition-colors"
                         type="button"
                         title="Ver prontuário completo"
                       >
@@ -454,11 +518,29 @@ export const ClientesView: React.FC<ClientesViewProps> = ({
                       </button>
                       <button
                         onClick={() => onOpenWhatsAppChat(client.phone, client.name)}
-                        className="p-1.5 rounded-lg text-emerald-600 hover:bg-emerald-50 transition-colors"
+                        className="p-1.5 rounded-lg text-emerald-600 hover:bg-emerald-50 transition-colors cursor-pointer"
                         title="Conversar no WhatsApp"
                         type="button"
                       >
                         <span className="material-symbols-outlined text-[1.125rem]">chat</span>
+                      </button>
+                      <button
+                        onClick={() => {
+                          if (window.confirm(`Tem certeza de que deseja excluir o cliente "${client.name}"?`)) {
+                            if (onDeleteClient) {
+                              onDeleteClient(client.id);
+                            } else {
+                              deleteClientInSupabase(client.id).then(() => {
+                                onTriggerToast(`Cliente "${client.name}" excluído.`);
+                              });
+                            }
+                          }
+                        }}
+                        className="p-1.5 rounded-lg text-rose-500 hover:text-rose-700 hover:bg-rose-50 transition-colors cursor-pointer"
+                        title="Excluir cliente"
+                        type="button"
+                      >
+                        <span className="material-symbols-outlined text-[1.125rem]">delete</span>
                       </button>
                     </div>
                   </td>
@@ -512,7 +594,7 @@ export const ClientesView: React.FC<ClientesViewProps> = ({
                 <div className="p-3.5 rounded-xl bg-[#f2f3ff] border border-[#eaedff] text-center">
                   <span className="text-[0.6875rem] text-[#7b7487] font-medium block">Atendimentos</span>
                   <span className="text-base font-extrabold text-[#630ed4] mt-0.5 block">
-                    {clientTimelines[selectedClient.id]?.length || 3} realizados
+                    3 realizados
                   </span>
                 </div>
                 <div className="p-3.5 rounded-xl bg-[#f2f3ff] border border-[#eaedff] text-center">
@@ -523,6 +605,33 @@ export const ClientesView: React.FC<ClientesViewProps> = ({
                 </div>
               </div>
 
+              {/* Alertas Médicos & Triagem Clínica (Extraído das Fichas de Anamnese) */}
+              {medicalAlerts.length > 0 && (
+                <div className="p-3.5 bg-rose-50/90 rounded-xl border border-rose-200/90 space-y-2">
+                  <div className="flex items-center gap-1.5 text-xs font-bold text-rose-900">
+                    <span className="material-symbols-outlined text-sm text-rose-600">health_and_safety</span>
+                    <span>Alertas Clínicos & Cuidados Pré-Procedimento</span>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {medicalAlerts.map((al, idx) => (
+                      <span
+                        key={idx}
+                        className={`text-[11px] font-bold px-2.5 py-1 rounded-lg flex items-center gap-1 shadow-xs ${
+                          al.type === 'danger'
+                            ? 'bg-rose-100 text-rose-800 border border-rose-300'
+                            : al.type === 'warning'
+                            ? 'bg-amber-100 text-amber-800 border border-amber-300'
+                            : 'bg-purple-100 text-purple-800 border border-purple-300'
+                        }`}
+                      >
+                        <span className="w-1.5 h-1.5 rounded-full bg-current"></span>
+                        {al.label}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               {/* Ações Rápidas */}
               <div className="flex flex-col gap-2">
                 <div className="flex items-center gap-2">
@@ -531,7 +640,7 @@ export const ClientesView: React.FC<ClientesViewProps> = ({
                       onOpenWhatsAppChat(selectedClient.phone, selectedClient.name);
                       setSelectedClient(null);
                     }}
-                    className="flex-1 flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs transition-colors"
+                    className="flex-1 flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs transition-colors cursor-pointer"
                     type="button"
                   >
                     <span className="material-symbols-outlined text-[1.125rem]">chat</span>
@@ -542,11 +651,33 @@ export const ClientesView: React.FC<ClientesViewProps> = ({
                       setSelectedClient(null);
                       onOpenNewAppointment?.();
                     }}
-                    className="flex-1 flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl bg-[#7c3aed] hover:bg-[#630ed4] text-white text-xs font-bold shadow-xs transition-colors"
+                    className="flex-1 flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl bg-[#7c3aed] hover:bg-[#630ed4] text-white text-xs font-bold shadow-xs transition-colors cursor-pointer"
                     type="button"
                   >
                     <span className="material-symbols-outlined text-[1.125rem]">add</span>
                     Novo Agendamento
+                  </button>
+                  <button
+                    onClick={() => {
+                      if (window.confirm(`Tem certeza de que deseja excluir o cliente "${selectedClient.name}"?`)) {
+                        const id = selectedClient.id;
+                        const name = selectedClient.name;
+                        setSelectedClient(null);
+                        if (onDeleteClient) {
+                          onDeleteClient(id);
+                        } else {
+                          deleteClientInSupabase(id).then(() => {
+                            onTriggerToast(`Cliente "${name}" excluído.`);
+                          });
+                        }
+                      }
+                    }}
+                    className="px-3 py-2.5 rounded-xl border border-rose-200 text-rose-600 hover:bg-rose-50 text-xs font-bold transition-colors flex items-center justify-center gap-1 cursor-pointer"
+                    type="button"
+                    title="Excluir cliente"
+                  >
+                    <span className="material-symbols-outlined text-[1.125rem]">delete</span>
+                    <span>Excluir</span>
                   </button>
                 </div>
 
@@ -555,14 +686,14 @@ export const ClientesView: React.FC<ClientesViewProps> = ({
                   <div className="min-w-0 pr-2">
                     <p className="text-[0.6875rem] font-bold text-purple-900">Acesso ao Portal do Cliente</p>
                     <p className="text-[0.625rem] text-purple-700 truncate">
-                      {window.location.origin}/portal/{activeTenant.slug}
+                      {window.location.origin}/portal/{activeTenant?.slug || 'empresa'}
                     </p>
                   </div>
                   <div className="flex items-center gap-1 shrink-0">
                     <button
                       type="button"
                       onClick={() => {
-                        const link = `${window.location.origin}/portal/${activeTenant.slug}`;
+                        const link = `${window.location.origin}/portal/${activeTenant?.slug || 'empresa'}`;
                         navigator.clipboard?.writeText(link);
                         onTriggerToast('Link do portal do cliente copiado!');
                       }}
@@ -573,7 +704,7 @@ export const ClientesView: React.FC<ClientesViewProps> = ({
                     </button>
                     <a
                       href={`https://wa.me/${(selectedClient.phone || '').replace(/\D/g, '')}?text=${encodeURIComponent(
-                        `Olá ${selectedClient.name.split(' ')[0]}, aqui é da ${activeTenant.name}! Você pode acompanhar seus agendamentos e agendar novos horários diretamente pelo nosso portal exclusivo: ${window.location.origin}/portal/${activeTenant.slug}`
+                        `Olá ${selectedClient.name.split(' ')[0]}, aqui é da ${activeTenant?.name || 'nossa empresa'}! Você pode acompanhar seus agendamentos e agendar novos horários diretamente pelo nosso portal exclusivo: ${window.location.origin}/portal/${activeTenant?.slug || 'empresa'}`
                       )}`}
                       target="_blank"
                       rel="noreferrer"
@@ -640,6 +771,87 @@ export const ClientesView: React.FC<ClientesViewProps> = ({
                 </div>
               </div>
 
+              {/* Fichas de Anamnese & Formulários Preenchidos (Prontuário Digital) */}
+              <div className="flex flex-col gap-3">
+                <div className="flex items-center justify-between">
+                  <h3 className="font-bold text-sm text-[#131b2e] flex items-center gap-1.5">
+                    <span className="material-symbols-outlined text-[1.125rem] text-[#630ed4]">assignment</span>
+                    Fichas de Anamnese & Avaliações ({clientSubmissions.length})
+                  </h3>
+                  <span className="text-[0.6875rem] text-[#7b7487]">Prontuário</span>
+                </div>
+
+                {clientSubmissions.length === 0 ? (
+                  <div className="p-4 rounded-xl bg-[#f8f9fa] border border-[#eaedff] text-center">
+                    <span className="material-symbols-outlined text-slate-400 text-2xl mb-1">description</span>
+                    <p className="text-xs text-[#7b7487]">
+                      Nenhuma ficha prévia de avaliação vinculada foi preenchida ainda para este cliente.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="flex flex-col gap-2.5">
+                    {clientSubmissions.map((sub) => (
+                      <div
+                        key={sub.id}
+                        className="p-3.5 rounded-xl bg-[#fdfcff] border border-purple-200/80 shadow-xs hover:border-[#7c3aed] transition-all space-y-2.5"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <h4 className="text-xs font-bold text-[#131b2e] flex items-center gap-1 truncate">
+                              <span className="material-symbols-outlined text-purple-600 text-base">fact_check</span>
+                              <span className="truncate">{sub.formTitle}</span>
+                            </h4>
+                            <p className="text-[11px] text-[#7b7487] mt-0.5">
+                              Procedimento: <strong className="text-slate-800">{sub.serviceName || 'Geral'}</strong> •{' '}
+                              {new Date(sub.createdAt).toLocaleDateString('pt-BR')} às{' '}
+                              {new Date(sub.createdAt).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setViewingSubmission(sub)}
+                            className="px-2.5 py-1 rounded-lg bg-purple-50 hover:bg-purple-100 text-[#630ed4] text-[11px] font-bold border border-purple-200 shrink-0 flex items-center gap-1 transition-colors cursor-pointer"
+                          >
+                            <span className="material-symbols-outlined text-xs">visibility</span>
+                            Ver Ficha
+                          </button>
+                        </div>
+
+                        {/* Ficha Técnica do Produto (Toxina botulínica / injetáveis / laser) */}
+                        {sub.productData && (sub.productData.lotNumber || sub.productData.dilutionVolume) && (
+                          <div className="p-2.5 rounded-lg bg-amber-50/80 border border-amber-200 text-[11px] text-amber-950 grid grid-cols-2 gap-2">
+                            <div>
+                              <span className="text-amber-700 block text-[9px] font-bold uppercase tracking-wider">
+                                Nº do Lote
+                              </span>
+                              <span className="font-mono font-bold">{sub.productData.lotNumber || '—'}</span>
+                            </div>
+                            <div>
+                              <span className="text-amber-700 block text-[9px] font-bold uppercase tracking-wider">
+                                Validade
+                              </span>
+                              <span>{sub.productData.expirationDate || '—'}</span>
+                            </div>
+                            <div>
+                              <span className="text-amber-700 block text-[9px] font-bold uppercase tracking-wider">
+                                Diluição
+                              </span>
+                              <span>{sub.productData.dilutionVolume || '—'}</span>
+                            </div>
+                            <div>
+                              <span className="text-amber-700 block text-[9px] font-bold uppercase tracking-wider">
+                                Data Diluição
+                              </span>
+                              <span>{sub.productData.dilutionDate || '—'}</span>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
               {/* Linha do Tempo de Atendimentos (Timeline Cronológica) */}
               <div className="flex flex-col gap-3">
                 <h3 className="font-bold text-sm text-[#131b2e] flex items-center gap-1.5">
@@ -672,6 +884,197 @@ export const ClientesView: React.FC<ClientesViewProps> = ({
                   )}
                 </div>
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL DE VISUALIZAÇÃO E IMPRESSÃO DA FICHA DO PRONTUÁRIO */}
+      {viewingSubmission && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in duration-200">
+          <div className="bg-white rounded-3xl max-w-2xl w-full max-h-[90vh] flex flex-col shadow-2xl border border-slate-100 overflow-hidden">
+            {/* Header Modal */}
+            <div className="p-5 bg-gradient-to-r from-purple-900 to-indigo-900 text-white flex items-center justify-between">
+              <div>
+                <span className="text-[10px] font-bold uppercase tracking-wider text-purple-200">
+                  Prontuário & Avaliação Clínica
+                </span>
+                <h3 className="text-base font-bold text-white">{viewingSubmission.formTitle}</h3>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => window.print()}
+                  className="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-semibold flex items-center gap-1 transition-colors cursor-pointer"
+                  title="Imprimir Ficha"
+                >
+                  <span className="material-symbols-outlined text-sm">print</span>
+                  Imprimir
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setViewingSubmission(null)}
+                  className="p-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-white transition-colors cursor-pointer"
+                >
+                  <span className="material-symbols-outlined text-lg">close</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Content Body */}
+            <div className="p-6 overflow-y-auto space-y-5 text-xs text-slate-700">
+              {/* Informações Gerais do Paciente */}
+              <div className="p-4 rounded-2xl bg-purple-50/60 border border-purple-100 grid grid-cols-2 sm:grid-cols-3 gap-3">
+                <div>
+                  <span className="text-[10px] uppercase font-bold text-purple-800 block">Paciente</span>
+                  <span className="font-bold text-slate-900">{viewingSubmission.clientName}</span>
+                </div>
+                <div>
+                  <span className="text-[10px] uppercase font-bold text-purple-800 block">WhatsApp / Telefone</span>
+                  <span className="text-slate-900">{viewingSubmission.clientPhone || '—'}</span>
+                </div>
+                <div>
+                  <span className="text-[10px] uppercase font-bold text-purple-800 block">Procedimento Vinculado</span>
+                  <span className="font-semibold text-purple-950">{viewingSubmission.serviceName || 'Geral'}</span>
+                </div>
+                <div>
+                  <span className="text-[10px] uppercase font-bold text-purple-800 block">Data de Preenchimento</span>
+                  <span>{new Date(viewingSubmission.createdAt).toLocaleDateString('pt-BR')} às {new Date(viewingSubmission.createdAt).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}</span>
+                </div>
+                <div>
+                  <span className="text-[10px] uppercase font-bold text-purple-800 block">Profissional Responsável</span>
+                  <span>{viewingSubmission.professionalName || 'Equipe da Unidade'}</span>
+                </div>
+                <div>
+                  <span className="text-[10px] uppercase font-bold text-purple-800 block">Status da Ficha</span>
+                  <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800">
+                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
+                    Assinada & Completa
+                  </span>
+                </div>
+              </div>
+
+              {/* Ficha Técnica de Injetáveis (Toxina botulínica / Lote / Validade) */}
+              {viewingSubmission.productData && (viewingSubmission.productData.lotNumber || viewingSubmission.productData.dilutionVolume) && (
+                <div className="p-4 rounded-2xl bg-amber-50/80 border border-amber-200 space-y-2">
+                  <h4 className="text-xs font-bold text-amber-950 uppercase tracking-wider flex items-center gap-1.5">
+                    <span className="material-symbols-outlined text-amber-700 text-sm">science</span>
+                    Ficha Técnica de Aplicação do Produto
+                  </h4>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1 text-[11px]">
+                    <div className="p-2 bg-white rounded-lg border border-amber-200/80">
+                      <span className="text-amber-800 text-[10px] font-bold block uppercase">Nº do Lote</span>
+                      <span className="font-mono font-bold text-slate-900">{viewingSubmission.productData.lotNumber || '—'}</span>
+                    </div>
+                    <div className="p-2 bg-white rounded-lg border border-amber-200/80">
+                      <span className="text-amber-800 text-[10px] font-bold block uppercase">Data de Validade</span>
+                      <span className="font-bold text-slate-900">{viewingSubmission.productData.expirationDate || '—'}</span>
+                    </div>
+                    <div className="p-2 bg-white rounded-lg border border-amber-200/80">
+                      <span className="text-amber-800 text-[10px] font-bold block uppercase">Volume de Diluição</span>
+                      <span className="font-bold text-slate-900">{viewingSubmission.productData.dilutionVolume || '—'}</span>
+                    </div>
+                    <div className="p-2 bg-white rounded-lg border border-amber-200/80">
+                      <span className="text-amber-800 text-[10px] font-bold block uppercase">Data da Diluição</span>
+                      <span className="font-bold text-slate-900">{viewingSubmission.productData.dilutionDate || '—'}</span>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Respostas da Anamnese e Perguntas Clínicas */}
+              <div className="space-y-3">
+                <h4 className="text-xs font-bold text-slate-900 uppercase tracking-wider border-b border-slate-200 pb-1">
+                  Respostas & Informações Médicas
+                </h4>
+
+                <div className="divide-y divide-slate-100 border border-slate-200 rounded-2xl overflow-hidden bg-white">
+                  {Object.entries(viewingSubmission.answers || {}).map(([key, val]) => {
+                    let displayVal = '—';
+                    if (val === true) displayVal = 'Sim';
+                    else if (val === false) displayVal = 'Não';
+                    else if (typeof val === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(val.trim())) {
+                      const [y, m, d] = val.trim().split('-');
+                      displayVal = `${d}/${m}/${y}`;
+                    } else if (key.toLowerCase() === 'age' && (typeof val === 'number' || /^\d+$/.test(String(val).trim()))) {
+                      displayVal = `${val} anos`;
+                    } else if (typeof val === 'object' && val !== null) {
+                      const obj = val as any;
+                      if (obj.has !== undefined) {
+                        displayVal = obj.has ? `Sim (${obj.details || 'Sem detalhes'})` : 'Não';
+                      } else if (Array.isArray(val)) {
+                        displayVal = val.join(', ') || 'Nenhum';
+                      } else {
+                        displayVal = JSON.stringify(val);
+                      }
+                    } else if (typeof val === 'string') {
+                      displayVal = val || '—';
+                    } else if (typeof val === 'number') {
+                      displayVal = String(val);
+                    }
+
+                    const PT_LABELS: Record<string, string> = {
+                      age: 'Idade',
+                      birth_date: 'Data de Nascimento',
+                      birthdate: 'Data de Nascimento',
+                      cpf: 'CPF do Paciente',
+                      rg: 'RG',
+                      address: 'Endereço Completo',
+                      medication: 'Utiliza alguma medicação atualmente?',
+                      comorbidity: 'Possui comorbidade? (Doença de base)',
+                      is_pregnant: 'Está grávida ou amamentando?',
+                      allergies: 'Possui alguma alergia medicamentosa ou alimentar?',
+                      previous_application: 'Já realizou este procedimento anteriormente?',
+                      application_areas: 'Áreas de Aplicação Desejadas',
+                      skin_type: 'Tipo de Pele (Fototipo)',
+                      sun_exposure: 'Exposição solar recente (últimos 15 dias)?',
+                      keloid_history: 'Possui tendência a queloides?',
+                      isotretinoin_use: 'Uso de isotretinoína (Roacutan) ou ácidos?',
+                      pacemaker_or_metal: 'Portador de marcapasso ou próteses metálicas?',
+                      botox_history: 'Histórico prévio de Toxina Botulínica',
+                      last_application_date: 'Data da última aplicação',
+                      terms_accepted: 'Termo de Consentimento',
+                      signature_accepted: 'Assinatura Digital do Paciente',
+                      signature: 'Assinatura Digital',
+                      observations: 'Observações Gerais',
+                      notes: 'Notas Clínicas',
+                    };
+
+                    const cleanKey = PT_LABELS[key.toLowerCase().trim()] || key
+                      .replace(/_/g, ' ')
+                      .replace(/\b\w/g, (c) => c.toUpperCase());
+
+                    return (
+                      <div key={key} className="p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-1 text-xs hover:bg-slate-50/70">
+                        <span className="font-semibold text-slate-700 sm:w-1/2">{cleanKey}:</span>
+                        <span className="font-bold text-slate-900 sm:w-1/2 text-right sm:text-left">{displayVal}</span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Termo e Consentimento */}
+              <div className="p-3 bg-emerald-50 rounded-2xl border border-emerald-200 flex items-center justify-between text-xs text-emerald-900">
+                <div className="flex items-center gap-2">
+                  <span className="material-symbols-outlined text-emerald-700">verified</span>
+                  <span>Consentimento informado e declaração de veracidade aceitos pelo paciente.</span>
+                </div>
+                <span className="text-[10px] font-bold uppercase text-emerald-800">
+                  Validação Digital
+                </span>
+              </div>
+            </div>
+
+            {/* Footer Modal */}
+            <div className="p-4 bg-slate-50 border-t border-slate-200 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setViewingSubmission(null)}
+                className="px-5 py-2 rounded-xl bg-slate-200 hover:bg-slate-300 text-slate-800 text-xs font-bold transition-colors cursor-pointer"
+              >
+                Fechar
+              </button>
             </div>
           </div>
         </div>

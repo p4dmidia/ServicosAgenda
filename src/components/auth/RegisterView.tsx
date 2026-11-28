@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { BrandLogo } from '../common/BrandLogo';
+import { ContractModal } from './ContractModal';
 
 interface RegisterViewProps {
   onBackToLogin: () => void;
@@ -18,6 +19,8 @@ export const RegisterView: React.FC<RegisterViewProps> = ({ onBackToLogin }) => 
   const [businessSegment, setBusinessSegment] = useState('clinica');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [acceptedContract, setAcceptedContract] = useState(false);
+  const [isContractModalOpen, setIsContractModalOpen] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
@@ -44,6 +47,11 @@ export const RegisterView: React.FC<RegisterViewProps> = ({ onBackToLogin }) => 
 
     if (password.length < 6) {
       setErrorMessage('A senha deve conter no mínimo 6 caracteres.');
+      return;
+    }
+
+    if (!acceptedContract) {
+      setErrorMessage('Você deve ler e aceitar o Contrato de Licenciamento da plataforma para criar sua conta.');
       return;
     }
 
@@ -253,6 +261,76 @@ export const RegisterView: React.FC<RegisterViewProps> = ({ onBackToLogin }) => 
           </div>
         </div>
 
+        {/* Contrato de Licenciamento & Termos de Aceite */}
+        <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 text-xs space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <span className="material-symbols-outlined text-[#7C3AED] text-lg">gavel</span>
+              <span className="font-bold text-slate-900 text-xs sm:text-sm">
+                Contrato de Licenciamento de Uso
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setIsContractModalOpen(true)}
+              className="px-2.5 py-1 rounded-lg bg-[#EDE9FE] hover:bg-[#DDD6FE] text-[#6D28D9] font-bold text-[11px] flex items-center gap-1 transition-colors cursor-pointer"
+            >
+              <span>Ver Completo</span>
+              <span className="material-symbols-outlined text-xs">open_in_new</span>
+            </button>
+          </div>
+
+          {/* Resumo dos pontos principais */}
+          <div className="p-3 rounded-xl bg-white border border-slate-200 text-[11px] text-slate-600 space-y-1.5 leading-relaxed">
+            <p className="font-bold text-slate-800 text-[11px] uppercase tracking-wide">
+              📋 Resumo dos Termos Principais:
+            </p>
+            <ul className="space-y-1 text-slate-600 pl-0.5">
+              <li className="flex items-start gap-1.5">
+                <span className="text-[#7C3AED] font-bold leading-none mt-0.5">•</span>
+                <span><strong>Objeto da Plataforma:</strong> Licenciamento não exclusivo de software para gestão, agendamento online e automações.</span>
+              </li>
+              <li className="flex items-start gap-1.5">
+                <span className="text-[#7C3AED] font-bold leading-none mt-0.5">•</span>
+                <span><strong>Responsabilidade Exclusiva:</strong> A contratante é a única responsável pelos serviços prestados, qualidade, segurança, garantias e cobranças aos seus clientes finais.</span>
+              </li>
+              <li className="flex items-start gap-1.5">
+                <span className="text-[#7C3AED] font-bold leading-none mt-0.5">•</span>
+                <span><strong>Proteção de Dados (LGPD):</strong> Tratamento de dados pessoais em estrita conformidade com a Lei Federal nº 13.709/2018.</span>
+              </li>
+            </ul>
+          </div>
+
+          {/* Checkbox de Aceite Obrigatório */}
+          <label className="flex items-start gap-2.5 cursor-pointer pt-1 group">
+            <input
+              type="checkbox"
+              required
+              checked={acceptedContract}
+              onChange={(e) => {
+                setAcceptedContract(e.target.checked);
+                if (errorMessage) setErrorMessage(null);
+              }}
+              className="mt-0.5 w-4 h-4 rounded border-slate-300 text-[#7C3AED] focus:ring-[#7C3AED] cursor-pointer shrink-0 accent-[#7C3AED]"
+            />
+            <span className="text-[11px] text-slate-700 leading-snug select-none">
+              Li, compreendi e <strong>aceito integralmente os termos</strong> do{' '}
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.preventDefault();
+                  setIsContractModalOpen(true);
+                }}
+                className="text-[#7C3AED] font-bold underline hover:text-[#4C1D95] cursor-pointer inline-flex items-center gap-0.5"
+              >
+                Contrato de Licenciamento da Plataforma Serviços Agenda
+                <span className="material-symbols-outlined text-[10px]">open_in_new</span>
+              </button>
+              .
+            </span>
+          </label>
+        </div>
+
         {/* Submit CTA */}
         <button
           type="submit"
@@ -286,6 +364,22 @@ export const RegisterView: React.FC<RegisterViewProps> = ({ onBackToLogin }) => 
           </button>
         </p>
       </div>
+
+      {/* Modal com Contrato Completo (18 Cláusulas) */}
+      <ContractModal
+        isOpen={isContractModalOpen}
+        onClose={() => setIsContractModalOpen(false)}
+        onAccept={() => {
+          setAcceptedContract(true);
+          if (errorMessage) setErrorMessage(null);
+        }}
+        clientInfo={{
+          name,
+          businessName,
+          email,
+          phone,
+        }}
+      />
     </div>
   );
 };

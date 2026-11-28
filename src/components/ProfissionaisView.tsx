@@ -1,10 +1,13 @@
 import React, { useState } from 'react';
-import { Professional } from '../types';
+import { Professional, Appointment, ScreenType } from '../types';
 import { useTenant } from '../context/TenantContext';
 
 interface ProfissionaisViewProps {
   professionals?: Professional[];
+  appointments?: Appointment[];
+  onNavigate?: (screen: ScreenType) => void;
   onAddProfessional?: (prof: { name: string; role: string; phone?: string; email?: string; colorClass?: string; photo?: string }) => Promise<void>;
+  onUpdateProfessional?: (id: string, prof: { name?: string; role?: string; phone?: string; email?: string; colorClass?: string; photo?: string }) => Promise<void>;
   onDeleteProfessional?: (id: string) => Promise<void>;
   onTriggerToast: (msg: string) => void;
   onOpenNewAppointment: () => void;
@@ -12,19 +15,125 @@ interface ProfissionaisViewProps {
 
 export const ProfissionaisView: React.FC<ProfissionaisViewProps> = ({
   professionals = [],
+  appointments = [],
+  onNavigate,
   onAddProfessional,
+  onUpdateProfessional,
   onDeleteProfessional,
   onTriggerToast,
   onOpenNewAppointment,
 }) => {
-  const { activeTenant } = useTenant();
+  const { activeTenant, updateTenant } = useTenant();
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [editingProf, setEditingProf] = useState<Professional | null>(null);
   const [name, setName] = useState('');
   const [role, setRole] = useState('');
   const [phone, setPhone] = useState('');
   const [email, setEmail] = useState('');
   const [colorClass, setColorClass] = useState('bg-purple-600');
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  // Escala Modal State
+  const [selectedProfEscala, setSelectedProfEscala] = useState<Professional | null>(null);
+  const [escalaDays, setEscalaDays] = useState<string[]>(['Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado']);
+  const [escalaOpen, setEscalaOpen] = useState('08:00');
+  const [escalaClose, setEscalaClose] = useState('19:00');
+  const [escalaLunchStart, setEscalaLunchStart] = useState('12:00');
+  const [escalaLunchEnd, setEscalaLunchEnd] = useState('13:00');
+  const [escalaInterval, setEscalaInterval] = useState('30');
+  const [isSavingEscala, setIsSavingEscala] = useState(false);
+
+  const allWeekDays = [
+    { label: 'Seg', full: 'Segunda' },
+    { label: 'Ter', full: 'Terça' },
+    { label: 'Qua', full: 'Quarta' },
+    { label: 'Qui', full: 'Quinta' },
+    { label: 'Sex', full: 'Sexta' },
+    { label: 'Sáb', full: 'Sábado' },
+    { label: 'Dom', full: 'Domingo' },
+  ];
+
+  const handleOpenEscala = (prof: Professional) => {
+    setSelectedProfEscala(prof);
+
+    // Recupera dados salvos do tenant settings ou localStorage
+    let savedSchedule = activeTenant?.settings?.professionalSchedules?.[prof.id] || activeTenant?.settings?.professionalSchedules?.[prof.name];
+    if (!savedSchedule) {
+      try {
+        const localRaw = (activeTenant?.id ? localStorage.getItem(`escala_prof_${activeTenant.id}_${prof.id}`) : null) || localStorage.getItem(`escala_prof_${prof.id}`);
+        if (localRaw) {
+          savedSchedule = JSON.parse(localRaw);
+        }
+      } catch (e) {
+        // ignore
+      }
+    }
+
+    setEscalaDays(
+      savedSchedule?.workDays ||
+      activeTenant?.settings?.workDays ||
+      ['Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado']
+    );
+    setEscalaOpen(savedSchedule?.open || activeTenant?.settings?.businessHours?.open || '08:00');
+    setEscalaClose(savedSchedule?.close || activeTenant?.settings?.businessHours?.close || '19:00');
+    setEscalaLunchStart(savedSchedule?.lunchStart || '12:00');
+    setEscalaLunchEnd(savedSchedule?.lunchEnd || '13:00');
+    setEscalaInterval(String(savedSchedule?.intervalMinutes || activeTenant?.settings?.intervalMinutes || '30'));
+  };
+
+  const toggleEscalaDay = (dayFull: string) => {
+    setEscalaDays((prev) =>
+      prev.includes(dayFull) ? prev.filter((d) => d !== dayFull) : [...prev, dayFull]
+    );
+  };
+
+  const handleSaveEscala = async () => {
+    if (!selectedProfEscala) return;
+    setIsSavingEscala(true);
+    try {
+      const scheduleData = {
+        workDays: escalaDays,
+        open: escalaOpen,
+        close: escalaClose,
+        lunchStart: escalaLunchStart,
+        lunchEnd: escalaLunchEnd,
+        intervalMinutes: Number(escalaInterval) || 30,
+      };
+
+      // 1. Salva em localStorage para acesso imediato e offline
+      try {
+        if (activeTenant?.id) {
+          localStorage.setItem(`escala_prof_${activeTenant.id}_${selectedProfEscala.id}`, JSON.stringify(scheduleData));
+        }
+        localStorage.setItem(`escala_prof_${selectedProfEscala.id}`, JSON.stringify(scheduleData));
+      } catch (e) {
+        // ignore
+      }
+
+      // 2. Persiste no Supabase / TenantContext
+      if (activeTenant?.id) {
+        const existingSchedules = activeTenant.settings?.professionalSchedules || {};
+        await updateTenant(activeTenant.id, {
+          settings: {
+            ...activeTenant.settings,
+            professionalSchedules: {
+              ...existingSchedules,
+              [selectedProfEscala.id]: scheduleData,
+              [selectedProfEscala.name]: scheduleData,
+            },
+          },
+        });
+      }
+
+      onTriggerToast(`Escala de ${selectedProfEscala.name} salva com sucesso!`);
+      setSelectedProfEscala(null);
+    } catch (err) {
+      console.error(err);
+      onTriggerToast('Erro ao salvar escala.');
+    } finally {
+      setIsSavingEscala(false);
+    }
+  };
 
   const colorOptions = [
     { label: 'Roxo', value: 'bg-purple-600' },
@@ -35,29 +144,64 @@ export const ProfissionaisView: React.FC<ProfissionaisViewProps> = ({
     { label: 'Grafite', value: 'bg-stone-700' },
   ];
 
-  const handleCreate = async (e: React.FormEvent) => {
+  const openCreateModal = () => {
+    setEditingProf(null);
+    setName('');
+    setRole('');
+    setPhone('');
+    setEmail('');
+    setColorClass('bg-purple-600');
+    setIsModalOpen(true);
+  };
+
+  const openEditModal = (prof: Professional) => {
+    setEditingProf(prof);
+    setName(prof.name);
+    setRole(prof.role || 'Especialista');
+    setPhone('');
+    setEmail('');
+    setColorClass(prof.colorClass || 'bg-purple-600');
+    setIsModalOpen(true);
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim()) return;
 
     setIsSubmitting(true);
     try {
-      if (onAddProfessional) {
-        await onAddProfessional({
-          name: name.trim(),
-          role: role.trim() || 'Especialista',
-          phone: phone.trim() || undefined,
-          email: email.trim() || undefined,
-          colorClass,
-        });
+      if (editingProf) {
+        if (onUpdateProfessional) {
+          await onUpdateProfessional(editingProf.id, {
+            name: name.trim(),
+            role: role.trim() || 'Especialista',
+            phone: phone.trim() || undefined,
+            email: email.trim() || undefined,
+            colorClass,
+          });
+        }
+        onTriggerToast(`Profissional ${name} atualizado com sucesso!`);
+      } else {
+        if (onAddProfessional) {
+          await onAddProfessional({
+            name: name.trim(),
+            role: role.trim() || 'Especialista',
+            phone: phone.trim() || undefined,
+            email: email.trim() || undefined,
+            colorClass,
+          });
+        }
+        onTriggerToast(`Profissional ${name} cadastrado com sucesso!`);
       }
+
       setIsModalOpen(false);
+      setEditingProf(null);
       setName('');
       setRole('');
       setPhone('');
       setEmail('');
-      onTriggerToast(`Profissional ${name} cadastrado com sucesso!`);
     } catch (err: any) {
-      onTriggerToast(err?.message || 'Erro ao cadastrar profissional.');
+      onTriggerToast(err?.message || 'Erro ao salvar profissional.');
     } finally {
       setIsSubmitting(false);
     }
@@ -84,7 +228,7 @@ export const ProfissionaisView: React.FC<ProfissionaisViewProps> = ({
             Equipe & Especialistas
           </h1>
           <p className="text-sm text-[#4a4455]">
-            Membros e profissionais cadastrados em {activeTenant.name}.
+            Membros e profissionais cadastrados em {activeTenant?.name || 'sua empresa'}.
           </p>
         </div>
 
@@ -145,13 +289,22 @@ export const ProfissionaisView: React.FC<ProfissionaisViewProps> = ({
                   </div>
                 </div>
 
-                <button
-                  onClick={() => handleDelete(prof.id, prof.name)}
-                  className="p-1 rounded text-slate-300 hover:text-rose-600 hover:bg-rose-50 transition-colors opacity-0 group-hover:opacity-100"
-                  title="Desativar profissional"
-                >
-                  <span className="material-symbols-outlined text-[1.125rem]">delete</span>
-                </button>
+                <div className="flex items-center gap-1">
+                  <button
+                    onClick={() => openEditModal(prof)}
+                    className="p-1 rounded text-slate-400 hover:text-[#7c3aed] hover:bg-purple-50 transition-colors cursor-pointer"
+                    title="Editar profissional"
+                  >
+                    <span className="material-symbols-outlined text-[1.125rem]">edit</span>
+                  </button>
+                  <button
+                    onClick={() => handleDelete(prof.id, prof.name)}
+                    className="p-1 rounded text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
+                    title="Desativar profissional"
+                  >
+                    <span className="material-symbols-outlined text-[1.125rem]">delete</span>
+                  </button>
+                </div>
               </div>
 
               <div className="my-5 flex flex-col gap-2.5">
@@ -174,14 +327,15 @@ export const ProfissionaisView: React.FC<ProfissionaisViewProps> = ({
               <div className="flex items-center gap-2 pt-3 border-t border-[#eaedff]">
                 <button
                   onClick={onOpenNewAppointment}
-                  className="flex-1 py-1.5 px-3 rounded-lg bg-[#eaedff] hover:bg-[#dae2fd] text-[#630ed4] text-xs font-semibold transition-colors"
+                  className="flex-1 py-1.5 px-3 rounded-lg bg-[#eaedff] hover:bg-[#dae2fd] text-[#630ed4] text-xs font-semibold transition-colors cursor-pointer"
                 >
                   Agendar
                 </button>
                 <button
-                  onClick={() => onTriggerToast(`Escala completa de ${prof.name}`)}
-                  className="flex-1 py-1.5 px-3 rounded-lg bg-[#f2f3ff] hover:bg-[#eaedff] text-[#131b2e] text-xs font-medium transition-colors"
+                  onClick={() => handleOpenEscala(prof)}
+                  className="flex-1 py-1.5 px-3 rounded-lg bg-[#f2f3ff] hover:bg-[#eaedff] text-[#131b2e] text-xs font-medium transition-colors cursor-pointer flex items-center justify-center gap-1"
                 >
+                  <span className="material-symbols-outlined text-sm text-[#7c3aed]">calendar_month</span>
                   Ver escala
                 </button>
               </div>
@@ -190,7 +344,265 @@ export const ProfissionaisView: React.FC<ProfissionaisViewProps> = ({
         </div>
       )}
 
-      {/* Modal Novo Profissional */}
+      {/* Modal de Escala do Profissional */}
+      {selectedProfEscala && (
+        <div
+          className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4 animate-in fade-in duration-200"
+          onClick={() => setSelectedProfEscala(null)}
+        >
+          <div
+            className="bg-white rounded-3xl w-full max-w-2xl shadow-2xl border border-[#eaedff] overflow-hidden animate-in zoom-in-95 duration-200 flex flex-col max-h-[90vh]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Modal Header */}
+            <div className="p-5 bg-gradient-to-r from-[#f7f8ff] via-[#f2f3ff] to-purple-50 border-b border-[#eaedff] flex items-center justify-between">
+              <div className="flex items-center gap-3">
+                {selectedProfEscala.photo ? (
+                  <img
+                    src={selectedProfEscala.photo}
+                    alt={selectedProfEscala.name}
+                    className="w-12 h-12 rounded-2xl object-cover shadow-sm ring-2 ring-purple-200"
+                  />
+                ) : (
+                  <div className={`w-12 h-12 rounded-2xl ${selectedProfEscala.colorClass || 'bg-[#7c3aed]'} text-white flex items-center justify-center font-bold text-lg shadow-sm`}>
+                    {selectedProfEscala.initials || selectedProfEscala.name.slice(0, 2).toUpperCase()}
+                  </div>
+                )}
+                <div>
+                  <div className="flex items-center gap-2">
+                    <h2 className="font-bold text-lg text-[#131b2e]">
+                      Escala & Horários: {selectedProfEscala.name}
+                    </h2>
+                    <span className="px-2 py-0.5 rounded-full text-[0.625rem] font-bold bg-emerald-100 text-emerald-800">
+                      Ativo
+                    </span>
+                  </div>
+                  <p className="text-xs text-[#4a4455] mt-0.5">
+                    {selectedProfEscala.role} • Defina os dias de trabalho, turnos e pausas
+                  </p>
+                </div>
+              </div>
+              <button
+                onClick={() => setSelectedProfEscala(null)}
+                className="p-1.5 rounded-xl hover:bg-white text-[#7b7487] hover:text-[#131b2e] transition-colors"
+              >
+                <span className="material-symbols-outlined text-[1.25rem]">close</span>
+              </button>
+            </div>
+
+            {/* Modal Content Scrollable */}
+            <div className="p-6 overflow-y-auto space-y-6">
+              {/* Seção 1: Dias da Semana */}
+              <div>
+                <label className="block text-xs font-bold text-[#131b2e] uppercase tracking-wider mb-2">
+                  Dias de Atendimento na Semana
+                </label>
+                <div className="grid grid-cols-7 gap-2">
+                  {allWeekDays.map((d) => {
+                    const isSelected = escalaDays.includes(d.full);
+                    return (
+                      <button
+                        key={d.full}
+                        type="button"
+                        onClick={() => toggleEscalaDay(d.full)}
+                        className={`py-2.5 px-1 rounded-xl text-xs font-bold transition-all flex flex-col items-center justify-center gap-0.5 cursor-pointer border ${
+                          isSelected
+                            ? 'bg-[#7c3aed] text-white border-[#7c3aed] shadow-sm'
+                            : 'bg-[#f8f9fa] text-[#7b7487] border-[#eaedff] hover:bg-[#eaedff]'
+                        }`}
+                      >
+                        <span>{d.label}</span>
+                        <span className="text-[0.55rem] uppercase opacity-80">
+                          {isSelected ? 'Atende' : 'Folga'}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Seção 2: Horários do Turno & Intervalo */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 p-4 rounded-2xl bg-[#f8f9fa] border border-[#eaedff]">
+                <div>
+                  <label className="block text-xs font-bold text-[#131b2e] mb-1.5 flex items-center gap-1.5">
+                    <span className="material-symbols-outlined text-sm text-[#7c3aed]">schedule</span>
+                    Horário de Expediente
+                  </label>
+                  <div className="flex items-center gap-2">
+                    <div className="flex-1">
+                      <span className="text-[0.625rem] text-[#7b7487] block mb-0.5">Entrada</span>
+                      <input
+                        type="time"
+                        value={escalaOpen}
+                        onChange={(e) => setEscalaOpen(e.target.value)}
+                        className="w-full h-9 px-3 rounded-xl border border-[#cbd5e1] text-xs font-semibold text-[#131b2e] bg-white focus:outline-none focus:border-[#7c3aed]"
+                      />
+                    </div>
+                    <span className="text-xs text-[#7b7487] mt-3">até</span>
+                    <div className="flex-1">
+                      <span className="text-[0.625rem] text-[#7b7487] block mb-0.5">Saída</span>
+                      <input
+                        type="time"
+                        value={escalaClose}
+                        onChange={(e) => setEscalaClose(e.target.value)}
+                        className="w-full h-9 px-3 rounded-xl border border-[#cbd5e1] text-xs font-semibold text-[#131b2e] bg-white focus:outline-none focus:border-[#7c3aed]"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-[#131b2e] mb-1.5 flex items-center gap-1.5">
+                    <span className="material-symbols-outlined text-sm text-[#7c3aed]">restaurant</span>
+                    Pausa para Almoço / Intervalo
+                  </label>
+                  <div className="flex items-center gap-2">
+                    <div className="flex-1">
+                      <span className="text-[0.625rem] text-[#7b7487] block mb-0.5">Início da Pausa</span>
+                      <input
+                        type="time"
+                        value={escalaLunchStart}
+                        onChange={(e) => setEscalaLunchStart(e.target.value)}
+                        className="w-full h-9 px-3 rounded-xl border border-[#cbd5e1] text-xs font-semibold text-[#131b2e] bg-white focus:outline-none focus:border-[#7c3aed]"
+                      />
+                    </div>
+                    <span className="text-xs text-[#7b7487] mt-3">até</span>
+                    <div className="flex-1">
+                      <span className="text-[0.625rem] text-[#7b7487] block mb-0.5">Retorno</span>
+                      <input
+                        type="time"
+                        value={escalaLunchEnd}
+                        onChange={(e) => setEscalaLunchEnd(e.target.value)}
+                        className="w-full h-9 px-3 rounded-xl border border-[#cbd5e1] text-xs font-semibold text-[#131b2e] bg-white focus:outline-none focus:border-[#7c3aed]"
+                      />
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Seção 3: Próximos Agendamentos / Ocupação */}
+              <div>
+                <div className="flex items-center justify-between mb-2">
+                  <label className="text-xs font-bold text-[#131b2e] uppercase tracking-wider flex items-center gap-1.5">
+                    <span className="material-symbols-outlined text-sm text-[#7c3aed]">event_available</span>
+                    Agendamentos Marcados com {selectedProfEscala.name}
+                  </label>
+                  {onNavigate && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedProfEscala(null);
+                        onNavigate('agenda');
+                      }}
+                      className="text-xs font-bold text-[#7c3aed] hover:text-[#630ed4] flex items-center gap-0.5 cursor-pointer"
+                    >
+                      Ver na Agenda Completa
+                      <span className="material-symbols-outlined text-xs">arrow_forward</span>
+                    </button>
+                  )}
+                </div>
+
+                {(() => {
+                  const profApts = appointments.filter(
+                    (a) =>
+                      a.professional === selectedProfEscala.name ||
+                      (a.professional && a.professional.toLowerCase().includes(selectedProfEscala.name.toLowerCase()))
+                  );
+
+                  if (profApts.length === 0) {
+                    return (
+                      <div className="p-6 rounded-2xl bg-[#f8f9fa] border border-[#eaedff] text-center flex flex-col items-center justify-center">
+                        <span className="material-symbols-outlined text-3xl text-emerald-500 mb-1">event_seat</span>
+                        <p className="text-xs font-semibold text-[#131b2e]">Sem agendamentos no momento</p>
+                        <p className="text-[0.6875rem] text-[#7b7487] mt-0.5">
+                          A grade deste especialista está livre para novos horários e agendamentos online.
+                        </p>
+                      </div>
+                    );
+                  }
+
+                  return (
+                    <div className="space-y-2 max-h-48 overflow-y-auto pr-1">
+                      {profApts.slice(0, 5).map((apt) => (
+                        <div
+                          key={apt.id}
+                          className="p-3 rounded-xl bg-white border border-[#eaedff] flex items-center justify-between hover:border-purple-200 transition-colors"
+                        >
+                          <div className="flex items-center gap-2.5">
+                            <div className="w-8 h-8 rounded-lg bg-purple-50 text-[#7c3aed] flex items-center justify-center font-bold text-xs">
+                              {apt.time || '09:00'}
+                            </div>
+                            <div>
+                              <p className="text-xs font-bold text-[#131b2e]">{apt.clientName}</p>
+                              <p className="text-[0.6875rem] text-[#7b7487]">
+                                {apt.service} • {apt.date || 'Hoje'}
+                              </p>
+                            </div>
+                          </div>
+                          <span className={`text-[0.625rem] px-2 py-0.5 rounded-full font-bold ${
+                            apt.status === 'CONCLUÍDO'
+                              ? 'bg-emerald-100 text-emerald-800'
+                              : apt.status === 'CONFIRMADO'
+                              ? 'bg-blue-100 text-blue-800'
+                              : 'bg-purple-100 text-purple-800'
+                          }`}>
+                            {apt.status || 'AGENDADO'}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  );
+                })()}
+              </div>
+            </div>
+
+            {/* Modal Footer */}
+            <div className="p-4 bg-[#f8f9fa] border-t border-[#eaedff] flex items-center justify-between gap-3">
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedProfEscala(null);
+                  onOpenNewAppointment();
+                }}
+                className="px-4 py-2 rounded-xl bg-[#eaedff] hover:bg-[#dae2fd] text-[#630ed4] text-xs font-semibold transition-colors flex items-center gap-1.5 cursor-pointer"
+              >
+                <span className="material-symbols-outlined text-sm">add_circle</span>
+                Novo Agendamento
+              </button>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setSelectedProfEscala(null)}
+                  className="px-4 py-2 rounded-xl bg-white hover:bg-slate-100 border border-[#eaedff] text-[#131b2e] text-xs font-semibold cursor-pointer transition-colors"
+                >
+                  Fechar
+                </button>
+                <button
+                  type="button"
+                  onClick={handleSaveEscala}
+                  disabled={isSavingEscala}
+                  className="px-5 py-2 rounded-xl bg-[#7c3aed] hover:bg-[#630ed4] text-white text-xs font-semibold shadow-sm transition-all disabled:opacity-50 cursor-pointer flex items-center gap-1.5"
+                >
+                  {isSavingEscala ? (
+                    <>
+                      <span className="w-3.5 h-3.5 border-2 border-white/30 border-t-white rounded-full animate-spin"></span>
+                      Salvando...
+                    </>
+                  ) : (
+                    <>
+                      <span className="material-symbols-outlined text-sm">check</span>
+                      Salvar Escala
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Novo / Editar Profissional */}
       {isModalOpen && (
         <div
           className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4 animate-in fade-in duration-200"
@@ -206,8 +618,12 @@ export const ProfissionaisView: React.FC<ProfissionaisViewProps> = ({
                   <span className="material-symbols-outlined text-[1.25rem]">badge</span>
                 </div>
                 <div>
-                  <h2 className="font-bold text-base text-[#131b2e]">Novo Profissional</h2>
-                  <p className="text-xs text-[#4a4455]">Adicione um membro à equipe</p>
+                  <h2 className="font-bold text-base text-[#131b2e]">
+                    {editingProf ? 'Editar Profissional' : 'Novo Profissional'}
+                  </h2>
+                  <p className="text-xs text-[#4a4455]">
+                    {editingProf ? 'Atualize as informações do especialista' : 'Adicione um membro à equipe'}
+                  </p>
                 </div>
               </div>
               <button
@@ -218,7 +634,7 @@ export const ProfissionaisView: React.FC<ProfissionaisViewProps> = ({
               </button>
             </div>
 
-            <form onSubmit={handleCreate} className="p-5 flex flex-col gap-4">
+            <form onSubmit={handleSubmit} className="p-5 flex flex-col gap-4">
               <div>
                 <label className="text-xs font-semibold text-[#131b2e] block mb-1">
                   Nome Completo *
@@ -283,16 +699,16 @@ export const ProfissionaisView: React.FC<ProfissionaisViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setIsModalOpen(false)}
-                  className="px-4 py-2 rounded-lg bg-[#f2f3ff] hover:bg-[#eaedff] text-[#131b2e] text-xs font-semibold"
+                  className="px-4 py-2 rounded-lg bg-[#f2f3ff] hover:bg-[#eaedff] text-[#131b2e] text-xs font-semibold cursor-pointer"
                 >
                   Cancelar
                 </button>
                 <button
                   type="submit"
                   disabled={isSubmitting}
-                  className="px-5 py-2 rounded-lg bg-[#7c3aed] hover:bg-[#630ed4] text-white text-xs font-semibold shadow-xs disabled:opacity-50"
+                  className="px-5 py-2 rounded-lg bg-[#7c3aed] hover:bg-[#630ed4] text-white text-xs font-semibold shadow-xs disabled:opacity-50 cursor-pointer"
                 >
-                  {isSubmitting ? 'Salvando...' : 'Salvar Profissional'}
+                  {isSubmitting ? 'Salvando...' : editingProf ? 'Atualizar Profissional' : 'Salvar Profissional'}
                 </button>
               </div>
             </form>

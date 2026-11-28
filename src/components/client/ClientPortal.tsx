@@ -1,9 +1,15 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { useTenant } from '../../context/TenantContext';
+import { fetchTenantBySlugFromSupabase } from '../../services/tenantService';
 import { fetchServicesFromSupabase, fetchProfessionalsFromSupabase } from '../../services/catalogService';
-import { ServiceItem, Professional } from '../../types';
+import {
+  createAppointmentInSupabase,
+  updateAppointmentStatusInSupabase,
+  deleteAppointmentInSupabase,
+} from '../../services/appointmentService';
+import { ServiceItem, Professional, Tenant } from '../../types';
 import { supabase } from '../../lib/supabase';
 
 type ClientTab = 'agendamentos' | 'novo' | 'clube' | 'historico' | 'perfil';
@@ -22,6 +28,52 @@ interface ClientAppointment {
   code: string;
 }
 
+function mapDbRowToClientAppointment(row: any, tenantName: string): ClientAppointment {
+  const scheduledDate = new Date(row.scheduled_at);
+  const timeStr = !isNaN(scheduledDate.getTime())
+    ? scheduledDate.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })
+    : '09:00';
+  const dateFormatted = !isNaN(scheduledDate.getTime())
+    ? scheduledDate.toLocaleDateString('pt-BR', { weekday: 'short', day: '2-digit', month: 'short' })
+    : '';
+
+  const prefix = (tenantName || 'AG').substring(0, 2).toUpperCase();
+  const codeId = (row.id || '').replace(/-/g, '').substring(0, 4).toUpperCase() || '1001';
+
+  let appStatus: 'CONFIRMADO' | 'PENDENTE' | 'CONCLUIDO' | 'CANCELADO' = 'CONFIRMADO';
+  const rawStatus = (row.status || '').toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
+
+  if (
+    rawStatus === 'CANCELADO' ||
+    rawStatus === 'CANCELLED' ||
+    rawStatus.includes('CANCEL') ||
+    rawStatus.includes('NAO_COMPARECEU') ||
+    rawStatus.includes('NAO COMPARECEU')
+  ) {
+    appStatus = 'CANCELADO';
+  } else if (rawStatus === 'CONCLUIDO' || rawStatus === 'COMPLETED' || rawStatus.includes('CONCLU')) {
+    appStatus = 'CONCLUIDO';
+  } else if (rawStatus.includes('AGUARDANDO') || rawStatus === 'PENDENTE' || rawStatus === 'PENDING') {
+    appStatus = 'PENDENTE';
+  } else {
+    appStatus = 'CONFIRMADO';
+  }
+
+  return {
+    id: row.id,
+    tenantId: row.tenant_id,
+    serviceName: row.service_name || 'Serviço',
+    tenantName: tenantName,
+    professionalName: row.professional_name || 'Profissional',
+    date: dateFormatted ? `${dateFormatted} às ${timeStr}` : timeStr,
+    time: timeStr,
+    price: Number(row.price) || 0,
+    duration: row.duration_minutes ? `${row.duration_minutes} min` : '45 min',
+    status: appStatus,
+    code: `#${prefix}-${codeId}`,
+  };
+}
+
 export const ClientPortal: React.FC = () => {
   const { slug } = useParams<{ slug?: string }>();
   const {
@@ -34,7 +86,8 @@ export const ClientPortal: React.FC = () => {
     signInWithEmail,
     signUpWithEmail,
   } = useAuth();
-  const { activeTenant, switchTenantBySlug, switchTenant, tenants } = useTenant();
+  const { activeTenant, switchTenantBySlug, switchTenant, tenants, isLoadingTenants } = useTenant();
+  const [resolvedTenant, setResolvedTenant] = useState<Tenant | null>(null);
   const navigate = useNavigate();
   const [activeTab, setActiveTab] = useState<ClientTab>('agendamentos');
 
@@ -48,16 +101,44 @@ export const ClientPortal: React.FC = () => {
   const [clientAuthSubmitting, setClientAuthSubmitting] = useState(false);
 
   // Sync tenant from slug or client profile if provided
+  const [isLoadingTenant, setIsLoadingTenant] = useState<boolean>(Boolean(slug));
+
   useEffect(() => {
-    if (slug) {
-      switchTenantBySlug(slug);
-    } else if (clientProfile?.tenant_id) {
-      switchTenant(clientProfile.tenant_id);
+    let isMounted = true;
+    async function loadTenant() {
+      if (slug) {
+        setIsLoadingTenant(true);
+        try {
+          const remote = await fetchTenantBySlugFromSupabase(slug);
+          if (remote && isMounted) {
+            setResolvedTenant(remote);
+            switchTenant(remote.id);
+            setIsLoadingTenant(false);
+            return;
+          }
+          const found = switchTenantBySlug(slug);
+          if (found && isMounted) {
+            setResolvedTenant(found);
+            setIsLoadingTenant(false);
+            return;
+          }
+        } catch (err) {
+          console.warn('Erro ao carregar tenant no portal:', err);
+        } finally {
+          if (isMounted) setIsLoadingTenant(false);
+        }
+      } else if (clientProfile?.tenant_id) {
+        switchTenant(clientProfile.tenant_id);
+      }
     }
+    loadTenant();
+    return () => {
+      isMounted = false;
+    };
   }, [slug, clientProfile?.tenant_id, switchTenantBySlug, switchTenant]);
 
-  const currentTenant = activeTenant || tenants[0];
-  const primaryColor = currentTenant.settings.primaryColor || '#7c3aed';
+  const currentTenant: Tenant | null = resolvedTenant || (slug ? null : activeTenant);
+  const primaryColor = currentTenant?.settings?.primaryColor || '#7c3aed';
 
   // Client Auth Handlers
   const handleClientAuthSubmit = async (e: React.FormEvent) => {
@@ -66,6 +147,11 @@ export const ClientPortal: React.FC = () => {
     setClientAuthSubmitting(true);
 
     try {
+      if (!currentTenant?.id) {
+        setClientAuthError('Estabelecimento não identificado.');
+        setClientAuthSubmitting(false);
+        return;
+      }
       if (clientAuthMode === 'login') {
         if (!clientAuthEmail.trim() || !clientAuthPassword) {
           setClientAuthError('Por favor, informe seu e-mail e senha.');
@@ -74,6 +160,24 @@ export const ClientPortal: React.FC = () => {
         }
         const res = await signInWithEmail(clientAuthEmail.trim(), clientAuthPassword);
         if (!res.success) {
+          // Se falhou o login, tenta ativar primeiro acesso automaticamente para clientes recém-cadastrados
+          try {
+            const signupRes = await signUpWithEmail({
+              name: clientAuthEmail.trim().split('@')[0],
+              email: clientAuthEmail.trim(),
+              password: clientAuthPassword,
+              accountType: 'cliente',
+              tenantId: currentTenant.id,
+            });
+            if (signupRes.success) {
+              const retryLogin = await signInWithEmail(clientAuthEmail.trim(), clientAuthPassword);
+              if (retryLogin.success) {
+                return;
+              }
+            }
+          } catch (autoErr) {
+            // ignore
+          }
           setClientAuthError(res.error || 'E-mail ou senha incorretos.');
         }
       } else {
@@ -93,6 +197,7 @@ export const ClientPortal: React.FC = () => {
           phone: clientAuthPhone.trim(),
           password: clientAuthPassword,
           accountType: 'cliente',
+          tenantId: currentTenant.id,
         });
         if (!res.success) {
           setClientAuthError(res.error || 'Não foi possível criar seu cadastro.');
@@ -188,13 +293,14 @@ export const ClientPortal: React.FC = () => {
   const [isLoadingCatalog, setIsLoadingCatalog] = useState<boolean>(true);
 
   useEffect(() => {
+    if (!currentTenant?.id) return;
     let isMounted = true;
     async function loadCatalog() {
       setIsLoadingCatalog(true);
       try {
         const [srvs, profs] = await Promise.all([
-          fetchServicesFromSupabase(currentTenant.id, currentTenant.type),
-          fetchProfessionalsFromSupabase(currentTenant.id, currentTenant.type),
+          fetchServicesFromSupabase(currentTenant.id, currentTenant.slug || currentTenant.name),
+          fetchProfessionalsFromSupabase(currentTenant.id, currentTenant.slug || currentTenant.name),
         ]);
         if (isMounted) {
           setServices(srvs);
@@ -213,47 +319,137 @@ export const ClientPortal: React.FC = () => {
     return () => {
       isMounted = false;
     };
-  }, [currentTenant.id, currentTenant.type]);
+  }, [currentTenant?.id, currentTenant?.slug, currentTenant?.name, currentTenant?.type]);
 
-  // Appointments state (filtered by tenant)
-  const [appointments, setAppointments] = useState<ClientAppointment[]>(() => {
-    const saved = localStorage.getItem('client_portal_appointments');
-    if (saved) {
+  // Clean stale mock localStorage on initial load
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem('client_portal_appointments');
+      if (saved && (saved.includes('apt-sample') || saved.includes('Dom Camilo') || saved.includes('Bella Vita'))) {
+        localStorage.removeItem('client_portal_appointments');
+      }
+    } catch (e) {}
+  }, []);
+
+  // Real Appointments from Supabase
+  const [appointments, setAppointments] = useState<ClientAppointment[]>([]);
+  const [isLoadingAppointments, setIsLoadingAppointments] = useState<boolean>(true);
+
+  // VIP / Loyalty state from Supabase
+  const [loyaltyPoints, setLoyaltyPoints] = useState<number>(0);
+  const [loyaltyCashback, setLoyaltyCashback] = useState<number>(0);
+
+  // Load Client Loyalty from Supabase
+  useEffect(() => {
+    async function loadLoyalty() {
+      if (!currentTenant?.id || !clientProfile?.id) {
+        setLoyaltyPoints(0);
+        setLoyaltyCashback(0);
+        return;
+      }
       try {
-        return JSON.parse(saved);
+        const { data, error } = await supabase
+          .from('loyalty_accounts')
+          .select('points_balance, cashback_balance')
+          .eq('tenant_id', currentTenant.id)
+          .eq('client_id', clientProfile.id)
+          .maybeSingle();
+
+        if (!error && data) {
+          setLoyaltyPoints(data.points_balance || 0);
+          setLoyaltyCashback(Number(data.cashback_balance) || 0);
+        } else {
+          setLoyaltyPoints(0);
+          setLoyaltyCashback(0);
+        }
       } catch (e) {
-        // fallback
+        setLoyaltyPoints(0);
+        setLoyaltyCashback(0);
       }
     }
-    return [
-      {
-        id: 'apt-sample-1',
-        tenantId: '11111111-1111-1111-1111-111111111111',
-        serviceName: 'Limpeza de Pele Profunda',
-        tenantName: 'Clínica Bella Vita - Estética Avançada',
-        professionalName: 'Dra. Fernanda Lins',
-        date: 'Amanhã, 14:00',
-        time: '14:00',
-        price: 240.0,
-        duration: '60 min',
-        status: 'CONFIRMADO',
-        code: '#BV-9821',
-      },
-      {
-        id: 'apt-sample-2',
-        tenantId: '22222222-2222-2222-2222-222222222222',
-        serviceName: 'Combo Dom Camilo (Cabelo + Barba)',
-        tenantName: 'Barbearia Dom Camilo',
-        professionalName: 'Camilo Augusto',
-        date: 'Sexta, 17:30',
-        time: '17:30',
-        price: 110.0,
-        duration: '70 min',
-        status: 'CONFIRMADO',
-        code: '#DC-4421',
-      },
-    ];
-  });
+    loadLoyalty();
+  }, [currentTenant?.id, clientProfile?.id]);
+
+  // Load Real Client Appointments from Supabase
+  const loadClientAppointments = useCallback(async () => {
+    if (!currentTenant?.id) return;
+    setIsLoadingAppointments(true);
+
+    try {
+      const { data, error } = await supabase
+        .from('appointments')
+        .select('*')
+        .eq('tenant_id', currentTenant.id)
+        .order('scheduled_at', { ascending: false });
+
+      if (error) {
+        console.warn('Erro ao carregar agendamentos do Supabase:', error);
+        return;
+      }
+
+      if (data) {
+        const userEmail = (user?.email || '').toLowerCase().trim();
+        const userPhone = (clientPhone || user?.user_metadata?.phone || '').replace(/\D/g, '');
+        const userName = (clientName || user?.user_metadata?.full_name || '').toLowerCase().trim();
+        const clientProfileId = clientProfile?.id;
+
+        const filtered = data.filter((row: any) => {
+          // 1. Check if client_id matches
+          if (clientProfileId && row.client_id === clientProfileId) return true;
+          // 2. Check if phone matches (at least last 8 digits)
+          const rowPhoneClean = (row.client_phone || '').replace(/\D/g, '');
+          if (userPhone && rowPhoneClean) {
+            if (rowPhoneClean === userPhone || rowPhoneClean.endsWith(userPhone) || userPhone.endsWith(rowPhoneClean)) {
+              return true;
+            }
+          }
+          // 3. Check if email matches in notes or client
+          if (userEmail && (row.notes || '').toLowerCase().includes(userEmail)) return true;
+          // 4. Check if client_name matches
+          if (userName && row.client_name) {
+            const rName = row.client_name.toLowerCase().trim();
+            if (rName === userName || rName.includes(userName) || userName.includes(rName)) {
+              return true;
+            }
+          }
+          // 5. If user is a tenant member/admin inspecting the portal, show all
+          if (isSuperAdmin || tenantMemberships.length > 0) return true;
+
+          return false;
+        });
+
+        const mapped = filtered.map((r: any) => mapDbRowToClientAppointment(r, currentTenant.name));
+        setAppointments(mapped);
+      }
+    } catch (err) {
+      console.warn('Erro ao buscar agendamentos do cliente:', err);
+    } finally {
+      setIsLoadingAppointments(false);
+    }
+  }, [currentTenant?.id, currentTenant?.name, clientPhone, clientName, user?.email, user?.user_metadata, clientProfile?.id, isSuperAdmin, tenantMemberships.length]);
+
+  useEffect(() => {
+    loadClientAppointments();
+  }, [loadClientAppointments]);
+
+  // Realtime subscription for client appointments
+  useEffect(() => {
+    if (!currentTenant?.id) return;
+    const channel = supabase
+      .channel(`client-portal-appointments-${currentTenant.id}`)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'appointments', filter: `tenant_id=eq.${currentTenant.id}` },
+        () => {
+          loadClientAppointments();
+        }
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [currentTenant?.id, loadClientAppointments]);
 
   // Booking Flow State inside the portal
   const [bookingService, setBookingService] = useState<ServiceItem | null>(null);
@@ -263,19 +459,41 @@ export const ClientPortal: React.FC = () => {
   const [bookingNotes, setBookingNotes] = useState<string>('');
   const [selectedCategory, setSelectedCategory] = useState<string>('todos');
   const [bookingSuccessModal, setBookingSuccessModal] = useState<ClientAppointment | null>(null);
+  const [isSubmittingBooking, setIsSubmittingBooking] = useState<boolean>(false);
+  const [bookingErrorMessage, setBookingErrorMessage] = useState<string | null>(null);
 
   // Available dates and slots for booking
-  const availableDates = [
-    { label: 'Hoje', date: '24 Out', full: 'Hoje, 24 Out' },
-    { label: 'Amanhã', date: '25 Out', full: 'Amanhã, 25 Out' },
-    { label: 'Sábado', date: '26 Out', full: 'Sábado, 26 Out' },
-    { label: 'Segunda', date: '28 Out', full: 'Segunda, 28 Out' },
-    { label: 'Terça', date: '29 Out', full: 'Terça, 29 Out' },
-  ];
+  const availableDates = Array.from({ length: 7 }).map((_, i) => {
+    const d = new Date();
+    d.setDate(d.getDate() + i);
+    const dayLabel = i === 0 ? 'Hoje' : i === 1 ? 'Amanhã' : d.toLocaleDateString('pt-BR', { weekday: 'short' });
+    const formattedDate = d.toLocaleDateString('pt-BR', { day: '2-digit', month: 'short' });
+    return {
+      label: dayLabel,
+      date: formattedDate,
+      isoDate: d.toISOString().split('T')[0],
+      full: `${dayLabel}, ${formattedDate}`,
+      isToday: i === 0,
+    };
+  });
 
-  const availableSlots = [
-    '09:00', '10:00', '11:30', '13:00', '14:00', '15:00', '16:30', '17:30', '18:30'
-  ];
+  const selectedPortalDay = availableDates.find((d) => d.full === bookingDate) || availableDates[0];
+
+  const availableSlots = useMemo(() => {
+    const rawSlots = ['08:00', '08:30', '09:00', '09:30', '10:00', '10:30', '11:00', '11:30', '13:00', '14:00', '15:00', '15:30', '16:30', '17:30', '18:30'];
+    const now = new Date();
+    const currentMinsTotal = now.getHours() * 60 + now.getMinutes();
+
+    return rawSlots.filter((slot) => {
+      if (selectedPortalDay?.isToday) {
+        const [h, m] = slot.split(':').map(Number);
+        if (h * 60 + m <= currentMinsTotal) {
+          return false;
+        }
+      }
+      return true;
+    });
+  }, [selectedPortalDay]);
 
   const categories = ['todos', ...Array.from(new Set(services.map((s) => s.category)))];
   const filteredServices = selectedCategory === 'todos' 
@@ -287,56 +505,102 @@ export const ClientPortal: React.FC = () => {
     navigate('/login');
   };
 
-  const handleConfirmBooking = () => {
-    if (!bookingService) return;
+  const handleConfirmBooking = async () => {
+    if (!bookingService || !currentTenant) return;
 
     const profObj = professionals.find((p) => p.id === bookingProf);
     const profName = profObj ? profObj.name : (professionals[0]?.name || 'Profissional Disponível');
 
-    const prefix = currentTenant.name.substring(0, 2).toUpperCase();
-    const newApt: ClientAppointment = {
-      id: `apt-${Date.now()}`,
-      tenantId: currentTenant.id,
-      serviceName: bookingService.name,
-      tenantName: currentTenant.name,
-      professionalName: profName,
-      date: `${bookingDate} às ${bookingTime}`,
-      time: bookingTime,
-      price: bookingService.price,
-      duration: bookingService.duration,
-      status: 'CONFIRMADO',
-      code: `#${prefix}-${Math.floor(1000 + Math.random() * 9000)}`,
-    };
+    setIsSubmittingBooking(true);
+    setBookingErrorMessage(null);
 
-    const updated = [newApt, ...appointments];
-    setAppointments(updated);
-    localStorage.setItem('client_portal_appointments', JSON.stringify(updated));
+    try {
+      const saved = await createAppointmentInSupabase({
+        tenantId: currentTenant.id,
+        clientName: clientName,
+        clientPhone: clientPhone || '(11) 99999-9999',
+        clientId: clientProfile?.id,
+        serviceId: bookingService.id,
+        service: bookingService.name,
+        professionalId: profObj?.id,
+        professional: profName,
+        date: selectedPortalDay?.isoDate || selectedPortalDay?.date || bookingDate,
+        time: bookingTime,
+        price: bookingService.price,
+        duration: bookingService.duration,
+        status: 'CONFIRMADO',
+        notes: bookingNotes ? `${bookingNotes} | Portal: ${clientEmail}` : (clientEmail ? `Portal: ${clientEmail}` : undefined),
+      });
 
-    setBookingSuccessModal(newApt);
-    setActiveTab('agendamentos');
+      const newApt = mapDbRowToClientAppointment(saved, currentTenant.name);
+      setAppointments((prev) => [newApt, ...prev.filter((a) => a.id !== newApt.id)]);
+      setBookingSuccessModal(newApt);
+      setActiveTab('agendamentos');
+      await loadClientAppointments();
+    } catch (err: any) {
+      console.error('Erro ao registrar agendamento no Supabase:', err);
+      setBookingErrorMessage(err?.message?.replace('HORARIO_INDISPONIVEL:', '').trim() || 'Erro ao realizar agendamento.');
+    } finally {
+      setIsSubmittingBooking(false);
+    }
   };
 
-  const handleCancelAppointment = (id: string) => {
+  const handleCancelAppointment = async (id: string) => {
     if (window.confirm('Tem certeza de que deseja cancelar este agendamento?')) {
-      const updated = appointments.map((a) =>
-        a.id === id ? { ...a, status: 'CANCELADO' as const } : a
-      );
-      setAppointments(updated);
-      localStorage.setItem('client_portal_appointments', JSON.stringify(updated));
+      try {
+        await updateAppointmentStatusInSupabase(id, 'CANCELADO');
+        setAppointments((prev) =>
+          prev.map((a) => (a.id === id ? { ...a, status: 'CANCELADO' as const } : a))
+        );
+      } catch (err) {
+        console.warn('Erro ao cancelar agendamento:', err);
+      }
     }
   };
 
-  const handleDeleteAppointment = (id: string) => {
+  const handleDeleteAppointment = async (id: string) => {
     if (window.confirm('Tem certeza de que deseja excluir este atendimento do seu histórico?')) {
-      const updated = appointments.filter((a) => a.id !== id);
-      setAppointments(updated);
-      localStorage.setItem('client_portal_appointments', JSON.stringify(updated));
+      try {
+        await deleteAppointmentInSupabase(id);
+        setAppointments((prev) => prev.filter((a) => a.id !== id));
+      } catch (err) {
+        console.warn('Erro ao excluir agendamento:', err);
+      }
     }
   };
+
+  if (isLoadingTenant || (!currentTenant && isLoadingTenants)) {
+    return (
+      <div className="min-h-screen bg-slate-50 flex flex-col items-center justify-center p-6 text-center">
+        <div className="w-12 h-12 border-4 border-[#7c3aed] border-t-transparent rounded-full animate-spin mb-4" />
+        <p className="text-sm font-semibold text-slate-700">Carregando portal do cliente...</p>
+      </div>
+    );
+  }
+
+  if (!currentTenant) {
+    return (
+      <div className="min-h-screen bg-slate-50 flex flex-col items-center justify-center p-6 text-center">
+        <div className="w-16 h-16 rounded-full bg-rose-50 text-rose-600 flex items-center justify-center mb-4 mx-auto shadow-sm">
+          <span className="material-symbols-outlined text-3xl">storefront</span>
+        </div>
+        <h2 className="text-xl font-bold text-slate-900 mb-2">Estabelecimento não encontrado</h2>
+        <p className="text-sm text-slate-500 max-w-md mb-6">
+          Não localizamos nenhuma empresa ativa com este endereço de agendamento. Verifique o link e tente novamente.
+        </p>
+        <button
+          onClick={() => navigate('/')}
+          className="px-5 py-2.5 rounded-xl bg-[#7c3aed] text-white font-semibold text-sm hover:bg-[#630ed4] transition-all shadow-sm"
+        >
+          Voltar para o Início
+        </button>
+      </div>
+    );
+  }
 
   // Strictly filter appointments for the current tenant
-  const tenantAppointments = appointments.filter((a) => a.tenantId === currentTenant.id);
-  const activeAppointments = tenantAppointments.filter((a) => a.status === 'CONFIRMADO');
+  const tenantAppointments = appointments.filter((a) => !a.tenantId || a.tenantId === currentTenant.id);
+  const activeAppointments = tenantAppointments.filter((a) => a.status === 'CONFIRMADO' || a.status === 'PENDENTE');
   const pastAppointments = tenantAppointments.filter((a) => a.status === 'CONCLUIDO' || a.status === 'CANCELADO');
 
   // WhatsApp clean link
@@ -904,6 +1168,13 @@ export const ClientPortal: React.FC = () => {
               />
             </div>
 
+            {bookingErrorMessage && (
+              <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-800 flex items-center gap-2 animate-in fade-in">
+                <span className="material-symbols-outlined text-rose-600 text-[1.125rem]">error</span>
+                <span>{bookingErrorMessage}</span>
+              </div>
+            )}
+
             {/* Resumo e Confirmação */}
             <div className="pt-3 border-t border-slate-100 flex items-center justify-between">
               <div>
@@ -915,13 +1186,19 @@ export const ClientPortal: React.FC = () => {
 
               <button
                 type="button"
-                disabled={!bookingService}
+                disabled={!bookingService || isSubmittingBooking}
                 onClick={handleConfirmBooking}
                 className="px-6 py-3 rounded-xl text-white text-xs font-bold shadow-md flex items-center gap-2 cursor-pointer transition-all active:scale-95 disabled:opacity-50"
                 style={{ backgroundColor: primaryColor }}
               >
-                <span>Confirmar Agendamento</span>
-                <span className="material-symbols-outlined text-[1.125rem]">check_circle</span>
+                {isSubmittingBooking ? (
+                  <span>Salvando no banco...</span>
+                ) : (
+                  <>
+                    <span>Confirmar Agendamento</span>
+                    <span className="material-symbols-outlined text-[1.125rem]">check_circle</span>
+                  </>
+                )}
               </button>
             </div>
           </div>
@@ -952,11 +1229,13 @@ export const ClientPortal: React.FC = () => {
               <div className="flex items-end justify-between">
                 <div>
                   <p className="text-[0.6875rem] text-slate-300 uppercase tracking-wider">Pontos Acumulados</p>
-                  <p className="text-2xl font-black text-amber-300">380 pts</p>
+                  <p className="text-2xl font-black text-amber-300">{loyaltyPoints} pts</p>
                 </div>
                 <div className="text-right">
                   <p className="text-[0.6875rem] text-slate-300 uppercase tracking-wider">Cashback Disponível</p>
-                  <p className="text-xl font-bold text-emerald-400">R$ 38,00</p>
+                  <p className="text-xl font-bold text-emerald-400">
+                    R$ {loyaltyCashback.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                  </p>
                 </div>
               </div>
             </div>
@@ -993,7 +1272,7 @@ export const ClientPortal: React.FC = () => {
         {activeTab === 'historico' && (
           <div className="space-y-3 animate-in fade-in duration-200">
             <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400 px-1">
-              Atendimentos Anteriores em {currentTenant.name.split('-')[0].trim()}
+              Histórico de Agendamentos em {currentTenant.name.split('-')[0].trim()}
             </h3>
 
             {pastAppointments.length === 0 ? (
@@ -1001,51 +1280,74 @@ export const ClientPortal: React.FC = () => {
                 <div className="w-12 h-12 rounded-full bg-slate-100 text-slate-500 flex items-center justify-center mx-auto">
                   <span className="material-symbols-outlined text-[1.5rem]">history</span>
                 </div>
-                <h4 className="text-sm font-bold text-slate-800">Nenhum atendimento finalizado ainda</h4>
+                <h4 className="text-sm font-bold text-slate-800">Nenhum histórico encontrado</h4>
                 <p className="text-xs text-slate-500 max-w-xs mx-auto">
-                  Assim que seus agendamentos forem concluídos pelo profissional, eles aparecerão aqui com recibo e histórico.
+                  Seus agendamentos concluídos ou cancelados aparecerão aqui com detalhes e status.
                 </p>
               </div>
             ) : (
               <div className="space-y-2">
-                {pastAppointments.map((apt) => (
-                  <div
-                    key={apt.id}
-                    className="bg-white rounded-xl border border-slate-200 p-3.5 flex items-center justify-between shadow-xs text-xs"
-                  >
-                    <div>
-                      <p className="font-bold text-slate-900">{apt.serviceName}</p>
-                      <p className="text-[0.6875rem] text-slate-500">{apt.date} &bull; {apt.professionalName}</p>
-                    </div>
-                    <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const matchingService = services.find((s) => s.name === apt.serviceName);
-                          if (matchingService) {
-                            setBookingService(matchingService);
-                          }
-                          setActiveTab('novo');
-                        }}
-                        className="px-2.5 py-1.5 rounded-lg font-semibold flex items-center gap-1 transition-colors cursor-pointer"
-                        style={{ backgroundColor: `${primaryColor}15`, color: primaryColor }}
-                        title="Agendar novamente este procedimento"
-                      >
-                        <span className="material-symbols-outlined text-[1rem]">replay</span>
-                        <span>Repetir</span>
-                      </button>
+                {pastAppointments.map((apt) => {
+                  const isCancelled = apt.status === 'CANCELADO';
+                  return (
+                    <div
+                      key={apt.id}
+                      className={`bg-white rounded-xl border p-3.5 flex items-center justify-between shadow-xs text-xs transition-all ${
+                        isCancelled ? 'border-rose-200/80 bg-rose-50/20' : 'border-slate-200'
+                      }`}
+                    >
+                      <div className="space-y-1">
+                        <div className="flex items-center gap-2">
+                          <p className={`font-bold ${isCancelled ? 'text-slate-700 line-through opacity-80' : 'text-slate-900'}`}>
+                            {apt.serviceName}
+                          </p>
+                          {isCancelled ? (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-rose-100 text-rose-700 border border-rose-200 text-[10px] font-extrabold">
+                              <span className="material-symbols-outlined text-[12px]">cancel</span>
+                              Cancelado
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-200 text-[10px] font-extrabold">
+                              <span className="material-symbols-outlined text-[12px]">check_circle</span>
+                              Atendido / Concluído
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-[0.6875rem] text-slate-500">
+                          {apt.date} &bull; {apt.professionalName}
+                        </p>
+                      </div>
 
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteAppointment(apt.id)}
-                        className="p-1.5 rounded-lg text-rose-600 hover:bg-rose-50 border border-rose-200/70 hover:border-rose-300 transition-colors flex items-center justify-center cursor-pointer"
-                        title="Excluir do histórico"
-                      >
-                        <span className="material-symbols-outlined text-[1rem]">delete</span>
-                      </button>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const matchingService = services.find((s) => s.name === apt.serviceName);
+                            if (matchingService) {
+                              setBookingService(matchingService);
+                            }
+                            setActiveTab('novo');
+                          }}
+                          className="px-2.5 py-1.5 rounded-lg font-semibold flex items-center gap-1 transition-colors cursor-pointer"
+                          style={{ backgroundColor: `${primaryColor}15`, color: primaryColor }}
+                          title="Agendar novamente este procedimento"
+                        >
+                          <span className="material-symbols-outlined text-[1rem]">replay</span>
+                          <span>Repetir</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteAppointment(apt.id)}
+                          className="p-1.5 rounded-lg text-rose-600 hover:bg-rose-50 border border-rose-200/70 hover:border-rose-300 transition-colors flex items-center justify-center cursor-pointer"
+                          title="Excluir do histórico"
+                        >
+                          <span className="material-symbols-outlined text-[1rem]">delete</span>
+                        </button>
+                      </div>
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>

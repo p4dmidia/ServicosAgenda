@@ -1,6 +1,15 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { useTenant } from '../context/TenantContext';
 import { Client, Appointment, Service, SubscriptionPlan, ClientSubscription } from '../types';
+import {
+  fetchSubscriptionPlans,
+  createSubscriptionPlan,
+  deleteSubscriptionPlan,
+  fetchClientSubscriptions,
+  createClientSubscription,
+  updateClientSubscriptionSession,
+  getDefaultPlansForTenant,
+} from '../services/subscriptionService';
 
 interface ClubeAssinaturaViewProps {
   clients?: Client[];
@@ -17,76 +26,43 @@ export const ClubeAssinaturaView: React.FC<ClubeAssinaturaViewProps> = ({
   onTriggerToast,
   onOpenWhatsAppChat,
 }) => {
-  const { activeTenant } = useTenant();
+  const { activeTenant, updateTenant } = useTenant();
   const [activeTab, setActiveTab] = useState<'assinantes' | 'planos'>('assinantes');
   const [filterStatus, setFilterStatus] = useState<string>('todos');
 
-  // Dynamic initial plans tailored to tenant type and real services
-  const defaultPlans = useMemo<SubscriptionPlan[]>(() => {
-    const isBarbearia = activeTenant?.type === 'barbearia';
-    if (isBarbearia) {
-      return [
-        {
-          id: `plan-barb-1-${activeTenant.id}`,
-          name: 'Clube VIP Cabelo & Barba Unlimited',
-          category: 'Barbearia',
-          price: 149.9,
-          interval: 'mensal',
-          description: 'Cortes e barbas à vontade no mês, com lavagem especial e cerveja cortesia.',
-          includedServices: ['Corte Degradê', 'Barba Terapia com Toalha Quente', 'Lavagem'],
-          maxSessionsPerMonth: 999,
-          activeSubscribersCount: 0,
-          isPopular: true,
-        },
-        {
-          id: `plan-barb-2-${activeTenant.id}`,
-          name: 'Passaporte Quinzenal (Corte + Barba)',
-          category: 'Barbearia',
-          price: 89.9,
-          interval: 'mensal',
-          description: '2 cortes de cabelo e 2 barboterapias completas por mês.',
-          includedServices: ['Corte Masculino', 'Barboterapia'],
-          maxSessionsPerMonth: 2,
-          activeSubscribersCount: 0,
-          isPopular: false,
-        },
-      ];
-    } else {
-      return [
-        {
-          id: `plan-est-1-${activeTenant.id}`,
-          name: 'Clube Facial Rejuvenesce Trimestral',
-          category: 'Clínica & Estética',
-          price: 490.0,
-          interval: 'trimestral',
-          description: '1 limpeza de pele profunda ao mês + 1 hidratação com ácido hialurônico.',
-          includedServices: ['Limpeza de Pele Profunda', 'Peeling de Diamante', 'Hidratação Facial'],
-          maxSessionsPerMonth: 2,
-          activeSubscribersCount: 0,
-          isPopular: true,
-        },
-        {
-          id: `plan-est-2-${activeTenant.id}`,
-          name: 'Passaporte Drenagem & Detox Corporal',
-          category: 'Estética',
-          price: 289.0,
-          interval: 'mensal',
-          description: '4 sessões no mês com drenagem linfática e massagem modeladora.',
-          includedServices: ['Drenagem Linfática', 'Massagem Modeladora'],
-          maxSessionsPerMonth: 4,
-          activeSubscribersCount: 0,
-          isPopular: false,
-        },
-      ];
+  // Dynamic initial plans with multi-layer persistence (Supabase + localStorage + context)
+  const [plans, setPlans] = useState<SubscriptionPlan[]>(() => {
+    if (activeTenant?.settings && Array.isArray((activeTenant.settings as any).subscriptionPlans) && (activeTenant.settings as any).subscriptionPlans.length > 0) {
+      return (activeTenant.settings as any).subscriptionPlans;
     }
-  }, [activeTenant.type, activeTenant.id]);
+    if (activeTenant?.id) {
+      try {
+        const raw = localStorage.getItem(`subscription_plans_${activeTenant.id}`);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+        }
+      } catch {}
+    }
+    return getDefaultPlansForTenant(activeTenant?.id || 'default', activeTenant?.type);
+  });
 
-  const [plans, setPlans] = useState<SubscriptionPlan[]>(defaultPlans);
-
-  // Dynamic subscribers built from real clients in database
+  // Dynamic subscribers with multi-layer persistence
   const [subscribers, setSubscribers] = useState<ClientSubscription[]>(() => {
-    // If real clients exist, initialize up to 2 active subscribers connected to real database clients
+    if (activeTenant?.settings && Array.isArray((activeTenant.settings as any).clientSubscriptions) && (activeTenant.settings as any).clientSubscriptions.length > 0) {
+      return (activeTenant.settings as any).clientSubscriptions;
+    }
+    if (activeTenant?.id) {
+      try {
+        const raw = localStorage.getItem(`client_subscriptions_${activeTenant.id}`);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+        }
+      } catch {}
+    }
     if (clients.length > 0) {
+      const defaultPlans = getDefaultPlansForTenant(activeTenant?.id || 'default', activeTenant?.type);
       return clients.slice(0, Math.min(2, clients.length)).map((c, idx) => {
         const plan = defaultPlans[idx % defaultPlans.length];
         return {
@@ -108,6 +84,28 @@ export const ClubeAssinaturaView: React.FC<ClubeAssinaturaViewProps> = ({
     }
     return [];
   });
+
+  // Load and sync plans and subscriptions from Supabase and Storage
+  useEffect(() => {
+    if (!activeTenant?.id) return;
+    let isMounted = true;
+
+    fetchSubscriptionPlans(activeTenant.id, activeTenant.type).then((remotePlans) => {
+      if (isMounted && remotePlans && remotePlans.length > 0) {
+        setPlans(remotePlans);
+      }
+    });
+
+    fetchClientSubscriptions(activeTenant.id).then((remoteSubs) => {
+      if (isMounted && remoteSubs && remoteSubs.length > 0) {
+        setSubscribers(remoteSubs);
+      }
+    });
+
+    return () => {
+      isMounted = false;
+    };
+  }, [activeTenant?.id, activeTenant?.type]);
 
   // Modais
   const [isNewPlanModalOpen, setIsNewPlanModalOpen] = useState(false);
@@ -141,24 +139,27 @@ export const ClubeAssinaturaView: React.FC<ClubeAssinaturaViewProps> = ({
     return s.status.toLowerCase() === filterStatus.toLowerCase();
   });
 
-  const handleUseSession = (subId: string) => {
+  const handleUseSession = async (subId: string) => {
+    const sub = subscribers.find((s) => s.id === subId);
+    if (!sub) return;
+
+    if (sub.sessionsTotal !== 999 && sub.sessionsUsed >= sub.sessionsTotal) {
+      onTriggerToast('Limite de sessões mensais já foi atingido por este assinante!');
+      return;
+    }
+
+    const newUsed = sub.sessionsUsed + 1;
     setSubscribers((prev) =>
-      prev.map((s) => {
-        if (s.id === subId) {
-          if (s.sessionsTotal !== 999 && s.sessionsUsed >= s.sessionsTotal) {
-            onTriggerToast('Limite de sessões mensais já foi atingido por este assinante!');
-            return s;
-          }
-          onTriggerToast(`Sessão consumida para ${s.clientName}! (${s.sessionsUsed + 1} de ${s.sessionsTotal === 999 ? '∞' : s.sessionsTotal})`);
-          return { ...s, sessionsUsed: s.sessionsUsed + 1 };
-        }
-        return s;
-      })
+      prev.map((s) => (s.id === subId ? { ...s, sessionsUsed: newUsed } : s))
     );
+
+    if (!activeTenant?.id) return;
+    await updateClientSubscriptionSession(subId, newUsed, activeTenant.id);
+    onTriggerToast(`Sessão consumida para ${sub.clientName}! (${newUsed} de ${sub.sessionsTotal === 999 ? '∞' : sub.sessionsTotal})`);
   };
 
   const handleNotifyOverdueWhatsApp = (sub: ClientSubscription) => {
-    const msg = `Olá *${sub.clientName.split(' ')[0]}*, tudo bem? Identificamos uma pendência na renovação da sua assinatura *${sub.planName}* na *${activeTenant.name}*. Para manter seus benefícios ativos e garantir suas sessões, fale conosco por aqui! 💳✨`;
+    const msg = `Olá *${sub.clientName.split(' ')[0]}*, tudo bem? Identificamos uma pendência na renovação da sua assinatura *${sub.planName}* na *${activeTenant?.name || 'nossa empresa'}*. Para manter seus benefícios ativos e garantir suas sessões, fale conosco por aqui! 💳✨`;
 
     if (onOpenWhatsAppChat) {
       onOpenWhatsAppChat(sub.clientPhone, sub.clientName);
@@ -167,28 +168,53 @@ export const ClubeAssinaturaView: React.FC<ClubeAssinaturaViewProps> = ({
     onTriggerToast(`Cobrança copiada e WhatsApp aberto para ${sub.clientName}!`);
   };
 
-  const handleCreatePlan = (e: React.FormEvent) => {
+  const handleCreatePlan = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newPlanName || !newPlanPrice) return;
+    if (!newPlanName.trim() || !newPlanPrice || !activeTenant?.id) return;
 
-    const createdPlan: SubscriptionPlan = {
-      id: `plan-${Date.now()}`,
-      name: newPlanName,
+    const planToSave = {
+      name: newPlanName.trim(),
       category: activeTenant.type === 'barbearia' ? 'Barbearia' : 'Estética & Saúde',
-      price: parseFloat(newPlanPrice),
+      price: parseFloat(newPlanPrice) || 0,
       interval: newPlanInterval,
       description: newPlanDesc || 'Acesso recorrente a serviços exclusivos.',
-      includedServices: newPlanServices.split(',').map((s) => s.trim()),
+      includedServices: newPlanServices.split(',').map((s) => s.trim()).filter(Boolean),
       maxSessionsPerMonth: parseInt(newPlanSessions) || 4,
-      activeSubscribersCount: 0,
+      isPopular: false,
     };
 
-    setPlans((prev) => [createdPlan, ...prev]);
+    const createdPlan = await createSubscriptionPlan(planToSave, activeTenant.id);
+    const updatedPlans = [createdPlan, ...plans.filter((p) => p.id !== createdPlan.id)];
+    setPlans(updatedPlans);
+
+    updateTenant(activeTenant.id, {
+      settings: {
+        ...activeTenant.settings,
+        subscriptionPlans: updatedPlans,
+      } as any,
+    }).catch(() => {});
+
     setIsNewPlanModalOpen(false);
     setNewPlanName('');
     setNewPlanPrice('');
     setNewPlanDesc('');
-    onTriggerToast(`Plano "${createdPlan.name}" criado com sucesso!`);
+    onTriggerToast(`Plano "${createdPlan.name}" criado e salvo com sucesso!`);
+  };
+
+  const handleDeletePlan = async (planId: string, planName: string) => {
+    if (!activeTenant?.id) return;
+    await deleteSubscriptionPlan(planId, activeTenant.id, planName);
+    const updated = plans.filter((p) => p.id !== planId);
+    setPlans(updated);
+
+    updateTenant(activeTenant.id, {
+      settings: {
+        ...activeTenant.settings,
+        subscriptionPlans: updated,
+      } as any,
+    }).catch(() => {});
+
+    onTriggerToast(`Plano "${planName}" removido com sucesso!`);
   };
 
   const handleSelectClient = (clientId: string) => {
@@ -200,24 +226,24 @@ export const ClubeAssinaturaView: React.FC<ClubeAssinaturaViewProps> = ({
     }
   };
 
-  const handleCreateSubscriber = (e: React.FormEvent) => {
+  const handleCreateSubscriber = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newSubClientName.trim() || !newSubClientPhone.trim()) {
       onTriggerToast('Preencha os dados do cliente.');
       return;
     }
+    if (!activeTenant?.id) return;
 
     const planObj = plans.find((p) => p.id === newSubPlanId) || plans[0];
 
-    const newSub: ClientSubscription = {
-      id: `sub-${Date.now()}`,
+    const subToSave = {
       clientId: selectedClientId || `c-${Date.now()}`,
       clientName: newSubClientName,
       clientPhone: newSubClientPhone,
       planId: planObj.id,
       planName: planObj.name,
       price: planObj.price,
-      status: 'Ativo',
+      status: 'Ativo' as const,
       paymentMethod: newSubPaymentMethod,
       startDate: 'Hoje',
       nextBillingDate: 'Em 30 dias',
@@ -225,9 +251,40 @@ export const ClubeAssinaturaView: React.FC<ClubeAssinaturaViewProps> = ({
       sessionsTotal: planObj.maxSessionsPerMonth,
     };
 
-    setSubscribers((prev) => [newSub, ...prev]);
+    const createdSub = await createClientSubscription(subToSave, activeTenant.id);
+    const updatedSubs = [createdSub, ...subscribers.filter((s) => s.id !== createdSub.id)];
+    setSubscribers(updatedSubs);
+
+    if (activeTenant?.id) {
+      updateTenant(activeTenant.id, {
+        settings: {
+          ...activeTenant.settings,
+          clientSubscriptions: updatedSubs,
+        } as any,
+      }).catch(() => {});
+    }
+
     setIsNewSubscriberModalOpen(false);
-    onTriggerToast(`Assinatura de ${newSub.clientName} ativada no plano ${planObj.name}!`);
+    onTriggerToast(`Assinatura de ${createdSub.clientName} ativada no plano ${planObj.name}!`);
+  };
+
+  const handleDeleteSubscriber = (subId: string, clientName: string) => {
+    const updated = subscribers.filter((s) => s.id !== subId);
+    setSubscribers(updated);
+
+    if (activeTenant?.id) {
+      try {
+        localStorage.setItem(`client_subscriptions_${activeTenant.id}`, JSON.stringify(updated));
+      } catch {}
+      updateTenant(activeTenant.id, {
+        settings: {
+          ...activeTenant.settings,
+          clientSubscriptions: updated,
+        } as any,
+      }).catch(() => {});
+    }
+
+    onTriggerToast(`Assinatura de ${clientName} removida.`);
   };
 
   return (
@@ -493,6 +550,14 @@ export const ClubeAssinaturaView: React.FC<ClubeAssinaturaViewProps> = ({
                           >
                             <span className="material-symbols-outlined text-[1.125rem]">chat</span>
                           </button>
+                          <button
+                            onClick={() => handleDeleteSubscriber(sub.id, sub.clientName)}
+                            className="p-1.5 rounded-lg text-[#7b7487] hover:text-red-600 hover:bg-red-50 transition-colors"
+                            title="Remover Assinatura"
+                            type="button"
+                          >
+                            <span className="material-symbols-outlined text-[1.125rem]">delete</span>
+                          </button>
                         </div>
                       </td>
                     </tr>
@@ -547,17 +612,27 @@ export const ClubeAssinaturaView: React.FC<ClubeAssinaturaViewProps> = ({
                 </div>
               </div>
 
-              <button
-                onClick={() => {
-                  setNewSubPlanId(p.id);
-                  setIsNewSubscriberModalOpen(true);
-                }}
-                className="w-full py-2.5 rounded-xl bg-[#f2f3ff] text-[#7c3aed] hover:bg-[#7c3aed] hover:text-white font-bold text-xs transition-all flex items-center justify-center gap-1.5"
-                type="button"
-              >
-                <span className="material-symbols-outlined text-[1rem]">person_add</span>
-                Inscrever neste Plano
-              </button>
+              <div className="flex items-center gap-2 pt-2">
+                <button
+                  onClick={() => {
+                    setNewSubPlanId(p.id);
+                    setIsNewSubscriberModalOpen(true);
+                  }}
+                  className="flex-1 py-2.5 rounded-xl bg-[#f2f3ff] text-[#7c3aed] hover:bg-[#7c3aed] hover:text-white font-bold text-xs transition-all flex items-center justify-center gap-1.5"
+                  type="button"
+                >
+                  <span className="material-symbols-outlined text-[1rem]">person_add</span>
+                  Inscrever neste Plano
+                </button>
+                <button
+                  onClick={() => handleDeletePlan(p.id, p.name)}
+                  className="p-2.5 rounded-xl border border-[#eaedff] text-[#7b7487] hover:text-red-600 hover:bg-red-50 hover:border-red-200 transition-colors flex items-center justify-center"
+                  type="button"
+                  title="Excluir Plano"
+                >
+                  <span className="material-symbols-outlined text-[1.125rem]">delete</span>
+                </button>
+              </div>
             </div>
           ))}
         </div>

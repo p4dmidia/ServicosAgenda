@@ -5,6 +5,7 @@ import { useTenant } from '../context/TenantContext';
 interface ServicosViewProps {
   services?: ServiceItem[];
   onAddService?: (service: Omit<ServiceItem, 'id' | 'tenantId'>) => Promise<void>;
+  onUpdateService?: (id: string, service: Partial<Omit<ServiceItem, 'id' | 'tenantId'>>) => Promise<void>;
   onDeleteService?: (id: string) => Promise<void>;
   onOpenNewAppointment: () => void;
   onTriggerToast: (msg: string) => void;
@@ -13,12 +14,15 @@ interface ServicosViewProps {
 export const ServicosView: React.FC<ServicosViewProps> = ({
   services = [],
   onAddService,
+  onUpdateService,
   onDeleteService,
   onOpenNewAppointment,
   onTriggerToast,
 }) => {
   const { activeTenant } = useTenant();
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [editingService, setEditingService] = useState<ServiceItem | null>(null);
+
   const [name, setName] = useState('');
   const [category, setCategory] = useState('Geral');
   const [duration, setDuration] = useState('30 min');
@@ -28,30 +32,65 @@ export const ServicosView: React.FC<ServicosViewProps> = ({
 
   const categories = ['Geral', 'Cabelo', 'Barba', 'Facial', 'Corporal', 'Estética Avançada', 'Combos', 'Tratamentos'];
 
-  const handleCreate = async (e: React.FormEvent) => {
+  const openCreateModal = () => {
+    setEditingService(null);
+    setName('');
+    setCategory('Geral');
+    setDuration('30 min');
+    setPrice('');
+    setDescription('');
+    setIsModalOpen(true);
+  };
+
+  const openEditModal = (srv: ServiceItem) => {
+    setEditingService(srv);
+    setName(srv.name);
+    setCategory(srv.category || 'Geral');
+    setDuration(srv.duration || '30 min');
+    setPrice(String(srv.price || ''));
+    setDescription(srv.description || '');
+    setIsModalOpen(true);
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim() || !price) return;
 
     setIsSubmitting(true);
     try {
-      if (onAddService) {
-        await onAddService({
-          name: name.trim(),
-          category: category.trim() || 'Geral',
-          duration: duration.trim() || '30 min',
-          price: parseFloat(price.replace(',', '.')) || 0,
-          description: description.trim() || '',
-        });
+      if (editingService) {
+        if (onUpdateService) {
+          await onUpdateService(editingService.id, {
+            name: name.trim(),
+            category: category.trim() || 'Geral',
+            duration: duration.trim() || '30 min',
+            price: parseFloat(price.replace(',', '.')) || 0,
+            description: description.trim() || '',
+          });
+        }
+        onTriggerToast(`Serviço ${name} atualizado com sucesso!`);
+      } else {
+        if (onAddService) {
+          await onAddService({
+            name: name.trim(),
+            category: category.trim() || 'Geral',
+            duration: duration.trim() || '30 min',
+            price: parseFloat(price.replace(',', '.')) || 0,
+            description: description.trim() || '',
+          });
+        }
+        onTriggerToast(`Serviço ${name} cadastrado no banco de dados!`);
       }
+
       setIsModalOpen(false);
+      setEditingService(null);
       setName('');
       setCategory('Geral');
       setDuration('30 min');
       setPrice('');
       setDescription('');
-      onTriggerToast(`Serviço ${name} cadastrado com sucesso!`);
     } catch (err: any) {
-      onTriggerToast(err?.message || 'Erro ao cadastrar serviço.');
+      onTriggerToast(err?.message || 'Erro ao salvar serviço.');
     } finally {
       setIsSubmitting(false);
     }
@@ -63,7 +102,7 @@ export const ServicosView: React.FC<ServicosViewProps> = ({
         if (onDeleteService) {
           await onDeleteService(id);
         }
-        onTriggerToast(`Serviço ${srvName} excluído.`);
+        onTriggerToast(`Serviço ${srvName} excluído do banco de dados.`);
       } catch (err) {
         onTriggerToast('Erro ao excluir serviço.');
       }
@@ -78,13 +117,13 @@ export const ServicosView: React.FC<ServicosViewProps> = ({
             Catálogo de Procedimentos & Serviços
           </h1>
           <p className="text-sm text-[#4a4455]">
-            Serviços e preços cadastrados para {activeTenant.name}.
+            Serviços e preços cadastrados para {activeTenant?.name || 'sua empresa'}.
           </p>
         </div>
 
         <button
-          onClick={() => setIsModalOpen(true)}
-          className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#7c3aed] text-white hover:bg-[#630ed4] text-xs sm:text-sm font-medium shadow-sm transition-colors"
+          onClick={openCreateModal}
+          className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#7c3aed] text-white hover:bg-[#630ed4] text-xs sm:text-sm font-medium shadow-sm transition-colors cursor-pointer"
           type="button"
         >
           <span className="material-symbols-outlined text-[1.125rem]">add</span>
@@ -102,8 +141,8 @@ export const ServicosView: React.FC<ServicosViewProps> = ({
             Adicione os procedimentos que sua empresa oferece para liberar o agendamento online e presencial.
           </p>
           <button
-            onClick={() => setIsModalOpen(true)}
-            className="px-4 py-2 rounded-xl bg-[#7c3aed] text-white text-xs font-semibold hover:bg-[#630ed4] transition-all"
+            onClick={openCreateModal}
+            className="px-4 py-2 rounded-xl bg-[#7c3aed] text-white text-xs font-semibold hover:bg-[#630ed4] transition-all cursor-pointer"
           >
             Cadastrar primeiro serviço
           </button>
@@ -126,8 +165,15 @@ export const ServicosView: React.FC<ServicosViewProps> = ({
                       {srv.duration}
                     </span>
                     <button
+                      onClick={() => openEditModal(srv)}
+                      className="p-1 rounded text-slate-400 hover:text-[#7c3aed] hover:bg-purple-50 transition-colors cursor-pointer"
+                      title="Editar serviço"
+                    >
+                      <span className="material-symbols-outlined text-[1rem]">edit</span>
+                    </button>
+                    <button
                       onClick={() => handleDelete(srv.id, srv.name)}
-                      className="p-1 rounded text-slate-300 hover:text-rose-600 hover:bg-rose-50 transition-colors opacity-0 group-hover:opacity-100"
+                      className="p-1 rounded text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
                       title="Excluir serviço"
                     >
                       <span className="material-symbols-outlined text-[1rem]">delete</span>
@@ -139,7 +185,7 @@ export const ServicosView: React.FC<ServicosViewProps> = ({
                   {srv.name}
                 </h3>
                 <p className="text-xs text-[#4a4455] mt-2 leading-relaxed">
-                  {srv.description || 'Procedimento padrão cadastrado.'}
+                  {srv.description || 'Procedimento cadastrado no sistema.'}
                 </p>
               </div>
 
@@ -153,7 +199,7 @@ export const ServicosView: React.FC<ServicosViewProps> = ({
 
                 <button
                   onClick={onOpenNewAppointment}
-                  className="px-3.5 py-1.5 rounded-lg bg-[#7c3aed] hover:bg-[#630ed4] text-white text-xs font-semibold shadow-xs transition-colors"
+                  className="px-3.5 py-1.5 rounded-lg bg-[#7c3aed] hover:bg-[#630ed4] text-white text-xs font-semibold shadow-xs transition-colors cursor-pointer"
                 >
                   Agendar
                 </button>
@@ -163,7 +209,7 @@ export const ServicosView: React.FC<ServicosViewProps> = ({
         </div>
       )}
 
-      {/* Modal Novo Serviço */}
+      {/* Modal Novo / Editar Serviço */}
       {isModalOpen && (
         <div
           className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4 animate-in fade-in duration-200"
@@ -179,8 +225,12 @@ export const ServicosView: React.FC<ServicosViewProps> = ({
                   <span className="material-symbols-outlined text-[1.25rem]">spa</span>
                 </div>
                 <div>
-                  <h2 className="font-bold text-base text-[#131b2e]">Novo Procedimento</h2>
-                  <p className="text-xs text-[#4a4455]">Cadastre um serviço no catálogo</p>
+                  <h2 className="font-bold text-base text-[#131b2e]">
+                    {editingService ? 'Editar Procedimento' : 'Novo Procedimento'}
+                  </h2>
+                  <p className="text-xs text-[#4a4455]">
+                    {editingService ? 'Atualize as informações do serviço' : 'Cadastre um serviço no catálogo'}
+                  </p>
                 </div>
               </div>
               <button
@@ -191,7 +241,7 @@ export const ServicosView: React.FC<ServicosViewProps> = ({
               </button>
             </div>
 
-            <form onSubmit={handleCreate} className="p-5 flex flex-col gap-4">
+            <form onSubmit={handleSubmit} className="p-5 flex flex-col gap-4">
               <div>
                 <label className="text-xs font-semibold text-[#131b2e] block mb-1">
                   Nome do Procedimento / Serviço *
@@ -274,16 +324,16 @@ export const ServicosView: React.FC<ServicosViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setIsModalOpen(false)}
-                  className="px-4 py-2 rounded-lg bg-[#f2f3ff] hover:bg-[#eaedff] text-[#131b2e] text-xs font-semibold"
+                  className="px-4 py-2 rounded-lg bg-[#f2f3ff] hover:bg-[#eaedff] text-[#131b2e] text-xs font-semibold cursor-pointer"
                 >
                   Cancelar
                 </button>
                 <button
                   type="submit"
                   disabled={isSubmitting}
-                  className="px-5 py-2 rounded-lg bg-[#7c3aed] hover:bg-[#630ed4] text-white text-xs font-semibold shadow-xs disabled:opacity-50"
+                  className="px-5 py-2 rounded-lg bg-[#7c3aed] hover:bg-[#630ed4] text-white text-xs font-semibold shadow-xs disabled:opacity-50 cursor-pointer"
                 >
-                  {isSubmitting ? 'Salvando...' : 'Salvar Procedimento'}
+                  {isSubmitting ? 'Salvando...' : editingService ? 'Atualizar Procedimento' : 'Salvar Procedimento'}
                 </button>
               </div>
             </form>

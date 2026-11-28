@@ -15,7 +15,7 @@ export const AjudaSuporteView: React.FC<AjudaSuporteViewProps> = ({
   const [ticketDesc, setTicketDesc] = useState('');
 
   const handleOpenSupportWhatsApp = () => {
-    const msg = `Olá suporte P4D Mídia! Sou da ${activeTenant.name} e preciso de ajuda com o sistema Serviços Agenda.`;
+    const msg = `Olá suporte P4D Mídia! Sou da ${activeTenant?.name || 'minha empresa'} e preciso de ajuda com o sistema Serviços Agenda.`;
     navigator.clipboard?.writeText(msg);
     if (onOpenWhatsAppChat) {
       onOpenWhatsAppChat('+55 11 99999-0000', 'Suporte P4D Mídia');

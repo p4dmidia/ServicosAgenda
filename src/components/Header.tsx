@@ -3,6 +3,7 @@ import { ScreenType } from '../types';
 import { APP_IMAGES } from '../data/mockData';
 import { useTenant } from '../context/TenantContext';
 import { useAuth } from '../context/AuthContext';
+import { UserProfileModal } from './UserProfileModal';
 
 interface HeaderProps {
   currentScreen?: ScreenType;
@@ -22,8 +23,9 @@ const SCREEN_TITLES: Record<ScreenType, string> = {
   'clientes': 'Clientes & CRM',
   'profissionais': 'Equipe & Profissionais',
   'servicos': 'Catálogo de Serviços',
+  'formularios': 'Formulários, Anamnese & Prontuário',
   'whatsapp': 'WhatsApp & Disparos',
-  'agente-ia': 'Agente IA & Automações',
+  'agente-ia': 'Chatbot WhatsApp (Fluxo)',
   'financeiro': 'Financeiro & Caixa',
   'pagamentos': 'Controle de Pagamentos',
   'marketing': 'Campanhas de Marketing',
@@ -57,9 +59,10 @@ export const Header: React.FC<HeaderProps> = ({
   const [showNotifications, setShowNotifications] = useState(false);
   const [showProfileMenu, setShowProfileMenu] = useState(false);
   const [showTenantSwitcher, setShowTenantSwitcher] = useState(false);
+  const [showProfileModal, setShowProfileModal] = useState(false);
 
-  // Active company name: prefer activeMembership?.tenants?.name if available, else activeTenant.name
-  const currentCompanyName = activeMembership?.tenants?.name || activeTenant.name;
+  // Active company name: prefer activeMembership?.tenants?.name if available, else activeTenant?.name
+  const currentCompanyName = activeMembership?.tenants?.name || activeTenant?.name || 'Empresa';
 
   const notifications = [
     { id: 1, title: 'Confirmação recebida', desc: 'Ana Carolina confirmou horário das 09h', time: 'Há 5 min' },
@@ -84,63 +87,78 @@ export const Header: React.FC<HeaderProps> = ({
         </button>
 
         <nav className="flex items-center gap-2 text-xs sm:text-sm text-[#4a4455]">
-          {/* Active Tenant with Switcher if multiple memberships */}
-          {tenantMemberships.length > 1 ? (
-            <div className="relative">
-              <button
-                type="button"
-                onClick={() => setShowTenantSwitcher(!showTenantSwitcher)}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#f2f3ff] hover:bg-[#eaedff] text-[#630ed4] font-semibold transition-colors border border-[#eaedff]"
-                title="Alternar empresa ativa"
-              >
-                <span className="max-w-[140px] sm:max-w-[200px] truncate">
-                  {currentCompanyName}
-                </span>
-                <span className="material-symbols-outlined text-[1rem]">expand_more</span>
-              </button>
+          {/* Active Tenant with Switcher only if multiple DISTINCT companies */}
+          {(() => {
+            const distinctMemberships = Array.from(
+              new Map(
+                tenantMemberships.map((m) => [
+                  (m.tenants?.name || m.tenant_id).toLowerCase().trim(),
+                  m,
+                ])
+              ).values()
+            );
 
-              {showTenantSwitcher && (
-                <div className="absolute left-0 mt-1.5 w-64 bg-white rounded-xl shadow-xl border border-[#eaedff] p-1.5 z-50 animate-in fade-in zoom-in-95 duration-150">
-                  <div className="px-2.5 py-1.5 text-[0.6875rem] font-bold text-[#7b7487] uppercase tracking-wider">
-                    Suas Empresas Vinculadas
-                  </div>
-                  {tenantMemberships.map((m) => {
-                    const isCurrent = m.tenant_id === (activeMembership?.tenant_id || activeTenant.id);
-                    return (
-                      <button
-                        key={m.id}
-                        type="button"
-                        onClick={() => {
-                          setActiveTenantId(m.tenant_id);
-                          setShowTenantSwitcher(false);
-                          onTriggerToast(`Alternado para ${m.tenants?.name || 'Empresa'}`);
-                        }}
-                        className={`w-full text-left px-2.5 py-2 rounded-lg flex items-center justify-between transition-colors ${
-                          isCurrent
-                            ? 'bg-[#7c3aed] text-white font-medium'
-                            : 'text-[#131b2e] hover:bg-[#f2f3ff]'
-                        }`}
-                      >
-                        <div className="truncate">
-                          <p className="text-xs font-semibold truncate">{m.tenants?.name || 'Empresa'}</p>
-                          <p className={`text-[0.625rem] truncate capitalize ${isCurrent ? 'text-purple-100' : 'text-[#7b7487]'}`}>
-                            Papel: {m.role}
-                          </p>
-                        </div>
-                        {isCurrent && (
-                          <span className="material-symbols-outlined text-[1rem]">check</span>
-                        )}
-                      </button>
-                    );
-                  })}
+            if (distinctMemberships.length > 1) {
+              return (
+                <div className="relative">
+                  <button
+                    type="button"
+                    onClick={() => setShowTenantSwitcher(!showTenantSwitcher)}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#f2f3ff] hover:bg-[#eaedff] text-[#630ed4] font-semibold transition-colors border border-[#eaedff]"
+                    title="Alternar empresa ativa"
+                  >
+                    <span className="max-w-[140px] sm:max-w-[200px] truncate">
+                      {currentCompanyName}
+                    </span>
+                    <span className="material-symbols-outlined text-[1rem]">expand_more</span>
+                  </button>
+
+                  {showTenantSwitcher && (
+                    <div className="absolute left-0 mt-1.5 w-64 bg-white rounded-xl shadow-xl border border-[#eaedff] p-1.5 z-50 animate-in fade-in zoom-in-95 duration-150">
+                      <div className="px-2.5 py-1.5 text-[0.6875rem] font-bold text-[#7b7487] uppercase tracking-wider">
+                        Suas Empresas Vinculadas
+                      </div>
+                      {distinctMemberships.map((m) => {
+                        const isCurrent = m.tenant_id === (activeMembership?.tenant_id || activeTenant?.id);
+                        return (
+                          <button
+                            key={m.id}
+                            type="button"
+                            onClick={() => {
+                              setActiveTenantId(m.tenant_id);
+                              setShowTenantSwitcher(false);
+                              onTriggerToast(`Alternado para ${m.tenants?.name || 'Empresa'}`);
+                            }}
+                            className={`w-full text-left px-2.5 py-2 rounded-lg flex items-center justify-between transition-colors ${
+                              isCurrent
+                                ? 'bg-[#7c3aed] text-white font-medium'
+                                : 'text-[#131b2e] hover:bg-[#f2f3ff]'
+                            }`}
+                          >
+                            <div className="truncate">
+                              <p className="text-xs font-semibold truncate">{m.tenants?.name || 'Empresa'}</p>
+                              <p className={`text-[0.625rem] truncate capitalize ${isCurrent ? 'text-purple-100' : 'text-[#7b7487]'}`}>
+                                Papel: {m.role}
+                              </p>
+                            </div>
+                            {isCurrent && (
+                              <span className="material-symbols-outlined text-[1rem]">check</span>
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
-              )}
-            </div>
-          ) : (
-            <span className="hover:text-[#630ed4] transition-colors hidden sm:inline font-semibold text-[#630ed4]">
-              {currentCompanyName}
-            </span>
-          )}
+              );
+            }
+
+            return (
+              <span className="hover:text-[#630ed4] transition-colors hidden sm:inline font-semibold text-[#630ed4]">
+                {currentCompanyName}
+              </span>
+            );
+          })()}
 
           <span className="text-[#ccc3d8] hidden sm:inline">/</span>
           <span className="text-[#131b2e] font-semibold">
@@ -349,32 +367,39 @@ export const Header: React.FC<HeaderProps> = ({
                 </span>
               </div>
               <button
+                type="button"
                 onClick={() => {
                   setShowProfileMenu(false);
-                  onTriggerToast('Abrindo perfil da clínica');
+                  setShowProfileModal(true);
                 }}
-                className="w-full text-left px-3 py-2 rounded-lg hover:bg-[#f2f3ff] flex items-center gap-2"
+                className="w-full text-left px-3 py-2 rounded-lg hover:bg-[#f2f3ff] flex items-center gap-2 cursor-pointer transition-colors"
               >
                 <span className="material-symbols-outlined text-[1rem]">badge</span>
                 Meu Perfil
               </button>
               <button
+                type="button"
                 onClick={() => {
                   setShowProfileMenu(false);
-                  onTriggerToast('Preferências salvas');
+                  if (onNavigate) {
+                    onNavigate('configuracoes');
+                  } else {
+                    onTriggerToast('Navegando para configurações');
+                  }
                 }}
-                className="w-full text-left px-3 py-2 rounded-lg hover:bg-[#f2f3ff] flex items-center gap-2"
+                className="w-full text-left px-3 py-2 rounded-lg hover:bg-[#f2f3ff] flex items-center gap-2 cursor-pointer transition-colors"
               >
                 <span className="material-symbols-outlined text-[1rem]">tune</span>
                 Preferências da Clínica
               </button>
               <button
+                type="button"
                 onClick={async () => {
                   setShowProfileMenu(false);
                   await signOut();
                   onTriggerToast('Sessão encerrada com sucesso');
                 }}
-                className="w-full text-left px-3 py-2 rounded-lg hover:bg-rose-50 text-rose-600 flex items-center gap-2 mt-1 border-t border-[#eaedff] pt-2 font-medium"
+                className="w-full text-left px-3 py-2 rounded-lg hover:bg-rose-50 text-rose-600 flex items-center gap-2 mt-1 border-t border-[#eaedff] pt-2 font-medium cursor-pointer"
               >
                 <span className="material-symbols-outlined text-[1rem]">logout</span>
                 Sair da Conta
@@ -383,6 +408,12 @@ export const Header: React.FC<HeaderProps> = ({
           )}
         </div>
       </div>
+
+      <UserProfileModal
+        isOpen={showProfileModal}
+        onClose={() => setShowProfileModal(false)}
+        onTriggerToast={onTriggerToast}
+      />
     </header>
   );
 };

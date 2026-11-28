@@ -35,11 +35,9 @@ export const QuickCampaignModal: React.FC<QuickCampaignModalProps> = ({
   return (
     <div
       className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4 animate-in fade-in duration-200"
-      onClick={onClose}
     >
       <div
         className="bg-white rounded-2xl w-full max-w-lg shadow-2xl border border-[#eaedff] overflow-hidden animate-in zoom-in-95 duration-200"
-        onClick={(e) => e.stopPropagation()}
       >
         <div className="p-5 bg-[#eaedff] border-b border-[#d2bbff] flex items-center justify-between">
           <div className="flex items-center gap-2.5">

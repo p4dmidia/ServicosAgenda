@@ -38,16 +38,23 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const { isSuperAdmin, tenantMemberships, activeMembership, setActiveTenantId } = useAuth();
   const [isTenantDropdownOpen, setIsTenantDropdownOpen] = useState(false);
 
-  // Filter available tenants: Super admin sees all tenants; regular users see only their memberships
-  const userMembershipsTenants: Tenant[] = tenantMemberships
-    .map((m) => (m.tenants ? mapDbTenantToAppTenant(m.tenants) : null))
-    .filter((t): t is Tenant => Boolean(t));
+  // Filter available tenants: Super admin sees all tenants; regular users see only their memberships deduplicated by name
+  const userMembershipsTenants: Tenant[] = Array.from(
+    new Map(
+      tenantMemberships
+        .map((m) => (m.tenants ? mapDbTenantToAppTenant(m.tenants) : null))
+        .filter((t): t is Tenant => Boolean(t))
+        .map((t) => [t.name.toLowerCase().trim(), t])
+    ).values()
+  );
 
   const availableTenants: Tenant[] = isSuperAdmin
     ? tenants
     : userMembershipsTenants.length > 0
     ? userMembershipsTenants
-    : [activeTenant];
+    : activeTenant
+    ? [activeTenant]
+    : [];
 
   const canSwitchTenants = isSuperAdmin || availableTenants.length > 1;
 
@@ -63,10 +70,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
     { id: 'clientes', label: 'Clientes', icon: 'groups' },
     { id: 'profissionais', label: 'Profissionais', icon: 'badge' },
     { id: 'servicos', label: 'Serviços', icon: 'spa' },
+    { id: 'formularios', label: 'Formulários & Anamnese', icon: 'assignment', badge: 'Novo' },
     { id: 'whatsapp', label: 'WhatsApp Pro', icon: 'chat', hasDot: true },
-    { id: 'agente-ia', label: 'Agente IA WhatsApp', icon: 'smart_toy', badge: 'IA' },
+    { id: 'agente-ia', label: 'Chatbot WhatsApp', icon: 'alt_route', badge: 'Bot' },
     { id: 'financeiro', label: 'Financeiro', icon: 'account_balance' },
-    { id: 'pagamentos', label: 'Gateway Pix', icon: 'payments' },
+    { id: 'pagamentos', label: 'Gateway & Pix', icon: 'payments' },
     { id: 'marketing', label: 'Marketing', icon: 'campaign' },
     { id: 'fidelidade', label: 'Fidelidade & Cashback', icon: 'loyalty' },
     { id: 'clube-de-assinatura', label: 'Clube Assinatura', icon: 'card_membership' },
@@ -87,7 +95,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     onCloseMobile();
   };
 
-  const currentCompanyName = activeMembership?.tenants?.name || activeTenant.name;
+  const currentCompanyName = activeMembership?.tenants?.name || activeTenant?.name || 'Carregando empresa...';
 
   return (
     <>
@@ -148,12 +156,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
               <div className="flex items-center gap-2 overflow-hidden">
                 <div
                   className="w-8 h-8 rounded-lg flex items-center justify-center text-white text-base flex-shrink-0 shadow-sm"
-                  style={{ backgroundColor: activeTenant.settings?.primaryColor || '#7c3aed' }}
+                  style={{ backgroundColor: activeTenant?.settings?.primaryColor || '#7c3aed' }}
                 >
                   <span className="material-symbols-outlined text-[1.125rem]">
-                    {activeTenant.type === 'barbearia'
+                    {activeTenant?.type === 'barbearia'
                       ? 'content_cut'
-                      : activeTenant.type === 'estetica'
+                      : activeTenant?.type === 'estetica'
                       ? 'spa'
                       : 'storefront'}
                   </span>
@@ -163,7 +171,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     {currentCompanyName}
                   </span>
                   <span className="text-[0.6875rem] text-[#ccbeff] truncate font-medium capitalize">
-                    {activeTenant.type} • {activeTenant.plan}
+                    {activeTenant ? `${activeTenant.type} • ${activeTenant.plan}` : 'Sincronizando...'}
                   </span>
                 </div>
               </div>
@@ -196,7 +204,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       setIsTenantDropdownOpen(false);
                     }}
                     className={`flex items-center justify-between p-2 rounded-lg text-left transition-colors cursor-pointer ${
-                      t.id === activeTenant.id
+                      t.id === activeTenant?.id
                         ? 'bg-[#7c3aed] text-white font-semibold'
                         : 'text-[#eef0ff] hover:bg-white/10'
                     }`}
@@ -205,7 +213,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       <span className="text-xs font-medium truncate">{t.name}</span>
                       <span className="text-[0.625rem] opacity-75 capitalize">{t.type}</span>
                     </div>
-                    {t.id === activeTenant.id && (
+                    {t.id === activeTenant?.id && (
                       <span className="material-symbols-outlined text-[1rem]">check</span>
                     )}
                   </button>

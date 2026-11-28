@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useTenant } from '../context/TenantContext';
 import { AgenteIaConfig, Appointment } from '../types';
 
@@ -14,24 +14,65 @@ interface ChatMessage {
   time: string;
 }
 
+const getDefaultConfig = (tenantName: string): AgenteIaConfig => ({
+  enabled: true,
+  agentName: 'Sofia',
+  toneOfVoice: 'clinico_especialista',
+  autoConfirmAppointments: true,
+  allowCancelAndReschedule: true,
+  emergencyEscalationPhone: '+55 11 98888-0000',
+  clinicDescription: `Somos a ${tenantName}, especializados em atendimento de excelência e bem-estar. Atendemos de segunda a sábado das 08h às 19h.`,
+  specialInstructions: 'Sempre ofereça opções de horários com intervalo mínimo de 1 hora. Recomende que procedimentos injetáveis não façam esforço físico por 24h.',
+  simulatedConversationsCount: 142,
+});
+
 export const AgenteIaView: React.FC<AgenteIaViewProps> = ({
   onTriggerToast,
   onAddAppointment,
 }) => {
-  const { activeTenant } = useTenant();
+  const { activeTenant, updateTenant } = useTenant();
 
-  // Configuração da IA
-  const [config, setConfig] = useState<AgenteIaConfig>({
-    enabled: true,
-    agentName: 'Sofia',
-    toneOfVoice: 'clinico_especialista',
-    autoConfirmAppointments: true,
-    allowCancelAndReschedule: true,
-    emergencyEscalationPhone: '+55 11 98888-0000',
-    clinicDescription: `Somos a ${activeTenant.name}, especializados em saúde estética e bem-estar. Atendemos de segunda a sábado das 08h às 19h.`,
-    specialInstructions: 'Sempre ofereça opções de horários com intervalo mínimo de 1 hora. Recomende que procedimentos injetáveis não façam esforço físico por 24h.',
-    simulatedConversationsCount: 142,
+  // Configuração da IA com persistência multicamada
+  const [config, setConfig] = useState<AgenteIaConfig>(() => {
+    if (activeTenant?.settings?.agenteIaConfig) {
+      return activeTenant.settings.agenteIaConfig;
+    }
+    if (activeTenant?.id) {
+      try {
+        const raw = localStorage.getItem(`agente_ia_config_${activeTenant.id}`) || localStorage.getItem('agente_ia_config_global');
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (parsed && typeof parsed === 'object') return parsed;
+        }
+      } catch (e) {}
+    }
+    return getDefaultConfig(activeTenant?.name || 'nossa unidade');
   });
+
+  const [isSavingConfig, setIsSavingConfig] = useState(false);
+  const loadedTenantIdRef = useRef<string | null>(null);
+
+  // Sincroniza parâmetros quando o tenant ativo mudar
+  useEffect(() => {
+    if (!activeTenant?.id || loadedTenantIdRef.current === activeTenant.id) return;
+    loadedTenantIdRef.current = activeTenant.id;
+
+    if (activeTenant.settings?.agenteIaConfig) {
+      setConfig(activeTenant.settings.agenteIaConfig);
+    } else {
+      try {
+        const raw = localStorage.getItem(`agente_ia_config_${activeTenant.id}`) || localStorage.getItem('agente_ia_config_global');
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (parsed && typeof parsed === 'object') {
+            setConfig(parsed);
+            return;
+          }
+        }
+      } catch (e) {}
+      setConfig(getDefaultConfig(activeTenant.name));
+    }
+  }, [activeTenant?.id, activeTenant?.name]);
 
   // Chat simulado de teste interativo
   const [messages, setMessages] = useState<ChatMessage[]>([
@@ -44,7 +85,7 @@ export const AgenteIaView: React.FC<AgenteIaViewProps> = ({
     {
       id: 'msg-2',
       sender: 'ai',
-      text: `Olá! Sou a ${config.agentName}, assistente virtual da *${activeTenant.name}*! ✨ Consultando nossa agenda para amanhã, temos disponibilidade às *15:30* e às *17:00* com nossa especialista. Algum desses horários fica bom para você?`,
+      text: `Olá! Sou a ${config.agentName}, assistente virtual da *${activeTenant?.name || 'nossa empresa'}*! ✨ Consultando nossa agenda para amanhã, temos disponibilidade às *15:30* e às *17:00* com nossa especialista. Algum desses horários fica bom para você?`,
       time: '14:20',
     },
   ]);
@@ -74,7 +115,7 @@ export const AgenteIaView: React.FC<AgenteIaViewProps> = ({
       const lower = userText.toLowerCase();
 
       if (lower.includes('15:30') || lower.includes('17:00') || lower.includes('sim') || lower.includes('quero') || lower.includes('pode ser')) {
-        aiResponseText = `Perfeito! Confirmei o seu agendamento para *amanhã às 15:30* aqui na ${activeTenant.name}! 📅 Já reservei o horário no nosso sistema. Caso precise cancelar ou alterar, é só me avisar aqui. Te esperamos!`;
+        aiResponseText = `Perfeito! Confirmei o seu agendamento para *amanhã às 15:30* aqui na ${activeTenant?.name || 'nossa empresa'}! 📅 Já reservei o horário no nosso sistema. Caso precise cancelar ou alterar, é só me avisar aqui. Te esperamos!`;
         
         // Se tiver handler de agendamento, registra de verdade
         if (onAddAppointment) {
@@ -93,7 +134,7 @@ export const AgenteIaView: React.FC<AgenteIaViewProps> = ({
       } else if (lower.includes('preço') || lower.includes('valor') || lower.includes('quanto custa')) {
         aiResponseText = `Nossa sessão avulsa de Drenagem é R$ 180,00, ou você pode aproveitar nosso Clube de Assinatura por apenas R$ 289,00/mês com 4 sessões inclusas! Gostaria de agendar uma avaliação?`;
       } else if (lower.includes('endereço') || lower.includes('onde') || lower.includes('local')) {
-        aiResponseText = `Estamos localizados em: *${activeTenant.address}*. Temos convênio com estacionamento no próprio edifício! 🚗`;
+        aiResponseText = `Estamos localizados em: *${activeTenant?.address || 'nosso endereço principal'}*. Temos convênio com estacionamento no próprio edifício! 🚗`;
       } else {
         aiResponseText = `Entendido! Estou à disposição para ajudar você a cuidar de você. Deseja agendar outro procedimento ou prefere falar com nosso atendimento humano?`;
       }
@@ -111,9 +152,51 @@ export const AgenteIaView: React.FC<AgenteIaViewProps> = ({
     }, 1200);
   };
 
-  const handleSaveConfig = (e: React.FormEvent) => {
-    e.preventDefault();
-    onTriggerToast('Configurações do Agente de IA salvas com sucesso!');
+  const handleSaveConfig = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    setIsSavingConfig(true);
+    try {
+      if (activeTenant?.id) {
+        localStorage.setItem(`agente_ia_config_${activeTenant.id}`, JSON.stringify(config));
+      }
+      localStorage.setItem('agente_ia_config_global', JSON.stringify(config));
+
+      if (activeTenant?.id) {
+        await updateTenant(activeTenant.id, {
+          settings: {
+            ...activeTenant.settings,
+            agenteIaConfig: config,
+          },
+        });
+      }
+
+      onTriggerToast('Parâmetros do Agente de IA salvos com sucesso!');
+    } catch (err) {
+      console.error('Erro ao salvar parâmetros da IA:', err);
+      onTriggerToast('Erro ao salvar parâmetros da IA.');
+    } finally {
+      setIsSavingConfig(false);
+    }
+  };
+
+  const handleToggleEnabled = async (checked: boolean) => {
+    const updated = { ...config, enabled: checked };
+    setConfig(updated);
+
+    try {
+      if (activeTenant?.id) {
+        localStorage.setItem(`agente_ia_config_${activeTenant.id}`, JSON.stringify(updated));
+        await updateTenant(activeTenant.id, {
+          settings: {
+            ...activeTenant.settings,
+            agenteIaConfig: updated,
+          },
+        });
+      }
+      onTriggerToast(checked ? 'Agente de IA ativado no WhatsApp!' : 'Agente de IA desativado.');
+    } catch (err) {
+      console.error(err);
+    }
   };
 
   return (
@@ -135,7 +218,7 @@ export const AgenteIaView: React.FC<AgenteIaViewProps> = ({
             </span>
           </div>
           <p className="text-xs sm:text-sm text-[#4a4455] mt-1">
-            Atendente virtual autônoma que agenda horários, responde dúvidas e tira dúvidas dos clientes no WhatsApp de <b>{activeTenant.name}</b>.
+            Atendente virtual autônoma que agenda horários, responde dúvidas e tira dúvidas dos clientes no WhatsApp de <b>{activeTenant?.name || 'sua empresa'}</b>.
           </p>
         </div>
 
@@ -144,10 +227,7 @@ export const AgenteIaView: React.FC<AgenteIaViewProps> = ({
             <input
               type="checkbox"
               checked={config.enabled}
-              onChange={(e) => {
-                setConfig({ ...config, enabled: e.target.checked });
-                onTriggerToast(e.target.checked ? 'Agente de IA ativado no WhatsApp!' : 'Agente de IA desativado.');
-              }}
+              onChange={(e) => handleToggleEnabled(e.target.checked)}
               className="sr-only peer"
             />
             <div className="w-11 h-6 bg-gray-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-[#7c3aed]"></div>
@@ -264,9 +344,20 @@ export const AgenteIaView: React.FC<AgenteIaViewProps> = ({
 
             <button
               type="submit"
-              className="w-full py-2.5 rounded-xl bg-[#7c3aed] text-white text-xs sm:text-sm font-bold hover:bg-[#6b2fd8] transition-colors shadow-sm"
+              disabled={isSavingConfig}
+              className="w-full py-2.5 rounded-xl bg-[#7c3aed] text-white text-xs sm:text-sm font-bold hover:bg-[#6b2fd8] transition-colors shadow-sm disabled:opacity-50 cursor-pointer flex items-center justify-center gap-2"
             >
-              Salvar Parâmetros da IA
+              {isSavingConfig ? (
+                <>
+                  <span className="material-symbols-outlined text-sm animate-spin">progress_activity</span>
+                  <span>Salvando Parâmetros...</span>
+                </>
+              ) : (
+                <>
+                  <span className="material-symbols-outlined text-base">save</span>
+                  <span>Salvar Parâmetros da IA</span>
+                </>
+              )}
             </button>
           </form>
         </div>
@@ -281,7 +372,7 @@ export const AgenteIaView: React.FC<AgenteIaViewProps> = ({
               </div>
               <div>
                 <p className="text-sm font-bold leading-tight flex items-center gap-1.5">
-                  {config.agentName} (IA {activeTenant.name})
+                  {config.agentName} (IA {activeTenant?.name || 'Empresa'})
                   <span className="w-2 h-2 rounded-full bg-emerald-400"></span>
                 </p>
                 <p className="text-[0.6875rem] text-emerald-100">Online 24h • Simulador em tempo real</p>
@@ -294,7 +385,7 @@ export const AgenteIaView: React.FC<AgenteIaViewProps> = ({
                   {
                     id: 'msg-init',
                     sender: 'ai',
-                    text: `Olá! Sou a ${config.agentName}, assistente virtual da *${activeTenant.name}*! Como posso te ajudar hoje? 🌸`,
+                    text: `Olá! Sou a ${config.agentName}, assistente virtual da *${activeTenant?.name || 'nossa empresa'}*! Como posso te ajudar hoje? 🌸`,
                     time: 'Agora',
                   },
                 ]);

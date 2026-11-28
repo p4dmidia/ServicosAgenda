@@ -44,7 +44,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const currentHour = new Date().getHours();
   const greeting = currentHour < 12 ? 'Bom dia' : currentHour < 18 ? 'Boa tarde' : 'Boa noite';
   const userName = user?.user_metadata?.full_name?.split(' ')[0] ||
-    activeTenant.ownerName?.split(' ')[0] ||
+    activeTenant?.ownerName?.split(' ')[0] ||
     (user?.email ? user.email.split('@')[0] : 'Usuário');
 
   // Formatted date string in Portuguese
@@ -57,15 +57,20 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     return raw.charAt(0).toUpperCase() + raw.slice(1);
   }, []);
 
-  const todayIso = useMemo(() => new Date().toISOString().split('T')[0], []);
+  const todayIso = useMemo(() => {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  }, []);
 
   // Today's appointments
   const todayAppointments = useMemo(() => {
     if (passedTodaySchedule && passedTodaySchedule.length > 0) return passedTodaySchedule;
     if (appointments.length === 0) return [];
-    // If appointment has a date field matching today, filter it; otherwise if it has no date, treat as today
-    const matched = appointments.filter((a) => !a.date || a.date === todayIso);
-    return matched.length > 0 ? matched : appointments;
+    return appointments.filter((a) => {
+      if (!a.date) return false;
+      const cleanDate = a.date.split('T')[0].trim();
+      return cleanDate === todayIso;
+    });
   }, [appointments, passedTodaySchedule, todayIso]);
 
   const upcomingAppointments = useMemo(() => {
@@ -104,21 +109,32 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     return Math.round((concluidosHoje / totalFinished) * 100);
   }, [concluidosHoje, canceladosHoje]);
 
-  // Dynamic Chart points for 7 days
+  // Dynamic Chart points for 7 days calculated strictly from real appointments
   const chartDays = useMemo(() => {
     const days = ['Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb', 'Dom'];
     const currentDayIdx = (new Date().getDay() + 6) % 7; // Monday = 0
 
+    const now = new Date();
+    const monday = new Date(now);
+    monday.setDate(now.getDate() - currentDayIdx);
+
+    const weekDates = days.map((_, idx) => {
+      const d = new Date(monday);
+      d.setDate(monday.getDate() + idx);
+      return d.toISOString().split('T')[0];
+    });
+
+    const daySums = weekDates.map((dIso) => {
+      return appointments
+        .filter((a) => a.date === dIso && a.status !== 'CANCELADO')
+        .reduce((sum, a) => sum + (Number(a.price) || 0), 0);
+    });
+
+    const maxVal = Math.max(...daySums, 100);
+
     return days.map((dayLabel, idx) => {
-      let dayRev = 0;
-      if (idx === currentDayIdx) {
-        dayRev = faturamentoHoje;
-      } else {
-        // Distribute proportional sample values if appointments exist
-        dayRev = Math.round(faturamentoHoje * (0.6 + (idx * 0.15)));
-      }
+      const dayRev = daySums[idx];
       const x = Math.round((idx / (days.length - 1)) * 700);
-      const maxVal = Math.max(faturamentoHoje * 1.5, 1000);
       const y = Math.max(20, Math.min(180, 180 - Math.round((dayRev / maxVal) * 140)));
 
       return {
@@ -130,7 +146,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         isPeak: idx === currentDayIdx,
       };
     });
-  }, [faturamentoHoje]);
+  }, [appointments]);
 
   const totalPeriodRevenue = useMemo(() => {
     const sum7d = chartDays.reduce((acc, d) => acc + d.rawValue, 0);
@@ -178,7 +194,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             </span>
           </div>
           <p className="text-sm sm:text-base text-[#4a4455]">
-            Acompanhe os atendimentos e resultados de <strong className="text-[#131b2e] font-semibold">{activeTenant.name}</strong> em tempo real.
+            Acompanhe os atendimentos e resultados de <strong className="text-[#131b2e] font-semibold">{activeTenant?.name || 'sua empresa'}</strong> em tempo real.
           </p>
         </div>
 
@@ -798,7 +814,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               Próximos agendamentos
             </h2>
             <span className="text-xs text-[#4a4455]">
-              Lista de atendimentos em tempo real para {activeTenant.name}
+              Lista de atendimentos em tempo real para {activeTenant?.name || 'sua empresa'}
             </span>
           </div>
 

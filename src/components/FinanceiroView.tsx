@@ -1,6 +1,7 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { Appointment, Service, Professional } from '../types';
 import { useTenant } from '../context/TenantContext';
+import { fetchFinancialTransactions, createFinancialTransaction } from '../services/financeService';
 
 interface FinanceiroViewProps {
   appointments?: Appointment[];
@@ -42,9 +43,31 @@ export const FinanceiroView: React.FC<FinanceiroViewProps> = ({
   const [activeTab, setActiveTab] = useState<'caixa' | 'comissoes'>('caixa');
   const [filterType, setFilterType] = useState<string>('todos');
   const [isNewTxModalOpen, setIsNewTxModalOpen] = useState(false);
+  const [isExportModalOpen, setIsExportModalOpen] = useState(false);
+  const [selectedExtratoProf, setSelectedExtratoProf] = useState<ProfessionalCommission | null>(null);
 
   // Manual additional transactions (expenses/extra revenues)
   const [manualTransactions, setManualTransactions] = useState<Transaction[]>([]);
+
+  // Load from Supabase on tenant change
+  useEffect(() => {
+    if (!activeTenant?.id) return;
+    fetchFinancialTransactions(activeTenant.id)
+      .then((txs) => {
+        const mapped: Transaction[] = txs.map((t) => ({
+          id: t.id,
+          type: t.type,
+          clientOrBeneficiary: t.description,
+          serviceOrCategory: t.category,
+          method: (t.payment_method || 'PIX') as Transaction['method'],
+          value: t.amount,
+          status: (t.status === 'PAGO' ? 'Aprovado' : t.status === 'CANCELADO' ? 'Cancelado' : 'Pendente') as any,
+          time: new Date(t.created_at).toLocaleDateString('pt-BR'),
+        }));
+        setManualTransactions(mapped);
+      })
+      .catch((err) => console.warn('Aviso ao carregar financeiro:', err));
+  }, [activeTenant?.id]);
 
   // Paid commission tracking
   const [paidCommissions, setPaidCommissions] = useState<Record<string, boolean>>({});
@@ -80,7 +103,7 @@ export const FinanceiroView: React.FC<FinanceiroViewProps> = ({
       );
       const validApts = profApts.filter((a) => a.status !== 'CANCELADO');
       const totalProduced = validApts.reduce((sum, a) => sum + (Number(a.price) || 0), 0);
-      const commissionRate = (p as any).commissionRate || (activeTenant.type === 'barbearia' ? 50 : 40);
+      const commissionRate = (p as any).commissionRate || (activeTenant?.type === 'barbearia' ? 50 : 40);
       const commissionTotal = (totalProduced * commissionRate) / 100;
       return {
         profId: p.id,
@@ -93,7 +116,7 @@ export const FinanceiroView: React.FC<FinanceiroViewProps> = ({
         isPaid: !!paidCommissions[p.id],
       };
     });
-  }, [professionals, appointments, activeTenant.type, paidCommissions]);
+  }, [professionals, appointments, activeTenant?.type, paidCommissions]);
 
   // Form State for new transaction
   const [newTx, setNewTx] = useState({
@@ -120,21 +143,25 @@ export const FinanceiroView: React.FC<FinanceiroViewProps> = ({
     .filter((c) => !c.isPaid)
     .reduce((acc, curr) => acc + curr.commissionTotal, 0);
 
-  const handleCreateTransaction = (e: React.FormEvent) => {
+  const handleCreateTransaction = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newTx.clientOrBeneficiary.trim() || !newTx.value) {
       onTriggerToast('Preencha a descrição e o valor da transação.');
       return;
     }
 
+    const tempId = `tx-${Date.now()}`;
+    const amountNum = parseFloat(newTx.value.replace(',', '.')) || 0;
+    const categoryStr = newTx.serviceOrCategory || (newTx.type === 'receita' ? 'Procedimento' : 'Despesa Operacional');
+
     const createdTx: Transaction = {
-      id: `tx-${Date.now()}`,
+      id: tempId,
       type: newTx.type,
       clientOrBeneficiary: newTx.clientOrBeneficiary,
-      serviceOrCategory: newTx.serviceOrCategory || (newTx.type === 'receita' ? 'Procedimento' : 'Despesa Operacional'),
+      serviceOrCategory: categoryStr,
       professional: newTx.type === 'receita' ? newTx.professional : undefined,
       method: newTx.method,
-      value: parseFloat(newTx.value),
+      value: amountNum,
       status: 'Aprovado',
       time: 'Hoje',
     };
@@ -142,6 +169,25 @@ export const FinanceiroView: React.FC<FinanceiroViewProps> = ({
     setManualTransactions((prev) => [createdTx, ...prev]);
     setIsNewTxModalOpen(false);
     onTriggerToast(`Lançamento de ${newTx.type === 'receita' ? 'Receita' : 'Despesa'} registrado com sucesso!`);
+
+    if (activeTenant?.id) {
+      try {
+        const saved = await createFinancialTransaction(activeTenant.id, {
+          description: newTx.clientOrBeneficiary,
+          amount: amountNum,
+          type: newTx.type,
+          category: categoryStr,
+          payment_method: newTx.method,
+          status: 'PAGO',
+        });
+        setManualTransactions((prev) =>
+          prev.map((t) => (t.id === tempId ? { ...t, id: saved.id } : t))
+        );
+      } catch (err) {
+        console.warn('Aviso ao salvar financeiro no Supabase:', err);
+      }
+    }
+
     setNewTx({
       type: 'receita',
       clientOrBeneficiary: '',
@@ -155,6 +201,34 @@ export const FinanceiroView: React.FC<FinanceiroViewProps> = ({
   const handlePayCommission = (profId: string, profName: string) => {
     setPaidCommissions((prev) => ({ ...prev, [profId]: true }));
     onTriggerToast(`Repasse de comissão de ${profName} dado como PAGO!`);
+  };
+
+  const handleExportCSV = () => {
+    try {
+      const headers = ['Data/Hora', 'Tipo', 'Descricao/Cliente', 'Categoria/Servico', 'Profissional', 'Forma de Pagamento', 'Valor (R$)', 'Status'];
+      const rows = allTransactions.map((t) => [
+        `"${t.time}"`,
+        `"${t.type === 'receita' ? 'Receita' : 'Despesa'}"`,
+        `"${(t.clientOrBeneficiary || '').replace(/"/g, '""')}"`,
+        `"${(t.serviceOrCategory || '').replace(/"/g, '""')}"`,
+        `"${(t.professional || 'Geral').replace(/"/g, '""')}"`,
+        `"${t.method}"`,
+        `"${t.value.toFixed(2)}"`,
+        `"${t.status}"`,
+      ]);
+
+      const csvContent = 'data:text/csv;charset=utf-8,\uFEFF' + [headers.join(';'), ...rows.map((r) => r.join(';'))].join('\r\n');
+      const encodedUri = encodeURI(csvContent);
+      const link = document.createElement('a');
+      link.setAttribute('href', encodedUri);
+      link.setAttribute('download', `extrato_financeiro_${activeTenant?.slug || 'empresa'}_${new Date().toISOString().slice(0, 10)}.csv`);
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      onTriggerToast('Extrato CSV gerado e baixado com sucesso!');
+    } catch {
+      onTriggerToast('Erro ao exportar arquivo CSV.');
+    }
   };
 
   const filteredTransactions = allTransactions.filter((t) => {
@@ -174,7 +248,7 @@ export const FinanceiroView: React.FC<FinanceiroViewProps> = ({
               Financeiro & Repasses
             </h1>
             <span className="px-2.5 py-0.5 rounded-full bg-[#eaedff] text-[#630ed4] text-xs font-semibold">
-              {activeTenant.name}
+              {activeTenant?.name || 'Empresa'}
             </span>
           </div>
           <p className="text-sm text-[#4a4455]">
@@ -188,7 +262,7 @@ export const FinanceiroView: React.FC<FinanceiroViewProps> = ({
             <button
               type="button"
               onClick={() => setActiveTab('caixa')}
-              className={`flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold transition-all ${
+              className={`flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
                 activeTab === 'caixa'
                   ? 'bg-[#7c3aed] text-white shadow-xs'
                   : 'text-[#4a4455] hover:text-[#131b2e]'
@@ -200,7 +274,7 @@ export const FinanceiroView: React.FC<FinanceiroViewProps> = ({
             <button
               type="button"
               onClick={() => setActiveTab('comissoes')}
-              className={`flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold transition-all ${
+              className={`flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
                 activeTab === 'comissoes'
                   ? 'bg-[#7c3aed] text-white shadow-xs'
                   : 'text-[#4a4455] hover:text-[#131b2e]'
@@ -212,17 +286,17 @@ export const FinanceiroView: React.FC<FinanceiroViewProps> = ({
           </div>
 
           <button
-            onClick={() => onTriggerToast('Gerando extrato consolidado em PDF...')}
-            className="flex items-center gap-1 px-3 py-2 rounded-xl bg-white hover:bg-[#eaedff] text-[#131b2e] text-xs font-semibold border border-[#eaedff] shadow-2xs"
+            onClick={() => setIsExportModalOpen(true)}
+            className="flex items-center gap-1 px-3 py-2 rounded-xl bg-white hover:bg-[#eaedff] text-[#131b2e] text-xs font-semibold border border-[#eaedff] shadow-2xs cursor-pointer transition-colors"
             type="button"
           >
-            <span className="material-symbols-outlined text-[1rem]">download</span>
-            Exportar
+            <span className="material-symbols-outlined text-[1rem] text-[#7c3aed]">download</span>
+            Exportar Extrato
           </button>
 
           <button
             onClick={() => setIsNewTxModalOpen(true)}
-            className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#7c3aed] text-white text-xs sm:text-sm font-semibold hover:bg-[#630ed4] shadow-sm transition-all transform active:scale-95"
+            className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#7c3aed] text-white text-xs sm:text-sm font-semibold hover:bg-[#630ed4] shadow-sm transition-all transform active:scale-95 cursor-pointer"
             type="button"
           >
             <span className="material-symbols-outlined text-[1.125rem]">payments</span>
@@ -488,7 +562,7 @@ export const FinanceiroView: React.FC<FinanceiroViewProps> = ({
                   {/* Actions */}
                   <div className="flex items-center justify-between pt-2 border-t border-[#eaedff]">
                     <button
-                      onClick={() => onTriggerToast(`Extrato analítico de procedimentos de ${c.name} gerado`)}
+                      onClick={() => setSelectedExtratoProf(c)}
                       className="text-xs font-semibold text-[#630ed4] hover:underline flex items-center gap-1 cursor-pointer"
                       type="button"
                     >
@@ -660,6 +734,396 @@ export const FinanceiroView: React.FC<FinanceiroViewProps> = ({
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Extrato Analítico de Procedimentos */}
+      {selectedExtratoProf && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-in fade-in duration-150"
+          onClick={() => setSelectedExtratoProf(null)}
+        >
+          <div
+            className="bg-white rounded-3xl max-w-2xl w-full shadow-2xl border border-[#eaedff] overflow-hidden animate-in zoom-in-95 duration-200 flex flex-col max-h-[90vh]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Modal Header */}
+            <div className="p-5 bg-gradient-to-r from-[#f7f8ff] via-[#f2f3ff] to-purple-50 border-b border-[#eaedff] flex items-center justify-between">
+              <div className="flex items-center gap-3">
+                <div className="w-11 h-11 rounded-2xl bg-[#7c3aed] text-white flex items-center justify-center font-bold text-base shadow-sm">
+                  {selectedExtratoProf.name.slice(0, 2).toUpperCase()}
+                </div>
+                <div>
+                  <div className="flex items-center gap-2">
+                    <h3 className="font-bold text-lg text-[#131b2e]">
+                      Extrato de Procedimentos: {selectedExtratoProf.name}
+                    </h3>
+                    <span
+                      className={`px-2.5 py-0.5 rounded-full text-[0.625rem] font-bold ${
+                        selectedExtratoProf.isPaid
+                          ? 'bg-emerald-100 text-emerald-800'
+                          : 'bg-amber-100 text-amber-800'
+                      }`}
+                    >
+                      {selectedExtratoProf.isPaid ? 'Repasse Efetuado' : 'Pendente de Repasse'}
+                    </span>
+                  </div>
+                  <p className="text-xs text-[#7b7487] mt-0.5">
+                    {selectedExtratoProf.role} • Taxa contratual de {selectedExtratoProf.commissionRate}%
+                  </p>
+                </div>
+              </div>
+              <button
+                onClick={() => setSelectedExtratoProf(null)}
+                className="p-1.5 rounded-xl text-[#7b7487] hover:bg-white hover:text-[#131b2e] cursor-pointer transition-colors"
+                type="button"
+              >
+                <span className="material-symbols-outlined text-[1.25rem]">close</span>
+              </button>
+            </div>
+
+            {/* Modal Scrollable Body */}
+            <div className="p-6 overflow-y-auto space-y-5">
+              {/* Summary KPIs */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div className="p-3.5 rounded-2xl bg-[#f8f9fa] border border-[#eaedff]">
+                  <span className="text-[0.6875rem] font-medium text-[#7b7487] block">Produção Bruta</span>
+                  <span className="text-base font-bold text-[#131b2e] mt-0.5 block">
+                    R$ {selectedExtratoProf.totalProduced.toFixed(2)}
+                  </span>
+                </div>
+                <div className="p-3.5 rounded-2xl bg-[#f8f9fa] border border-[#eaedff]">
+                  <span className="text-[0.6875rem] font-medium text-[#7b7487] block">Comissão (%)</span>
+                  <span className="text-base font-bold text-[#7c3aed] mt-0.5 block">
+                    {selectedExtratoProf.commissionRate}%
+                  </span>
+                </div>
+                <div className="p-3.5 rounded-2xl bg-emerald-50/60 border border-emerald-100">
+                  <span className="text-[0.6875rem] font-medium text-emerald-700 block">Repasse Líquido</span>
+                  <span className="text-base font-extrabold text-emerald-700 mt-0.5 block">
+                    R$ {selectedExtratoProf.commissionTotal.toFixed(2)}
+                  </span>
+                </div>
+                <div className="p-3.5 rounded-2xl bg-[#f8f9fa] border border-[#eaedff]">
+                  <span className="text-[0.6875rem] font-medium text-[#7b7487] block">Consultas Realizadas</span>
+                  <span className="text-base font-bold text-[#131b2e] mt-0.5 block">
+                    {selectedExtratoProf.appointmentsCount}
+                  </span>
+                </div>
+              </div>
+
+              {/* Procedures Detail Table */}
+              <div>
+                <div className="flex items-center justify-between mb-2.5">
+                  <h4 className="text-xs font-bold text-[#131b2e] uppercase tracking-wider flex items-center gap-1.5">
+                    <span className="material-symbols-outlined text-sm text-[#7c3aed]">receipt_long</span>
+                    Procedimentos Apurados no Mês
+                  </h4>
+                  <span className="text-[0.6875rem] text-[#7b7487]">
+                    {selectedExtratoProf.appointmentsCount} itens listados
+                  </span>
+                </div>
+
+                {(() => {
+                  const profApts = appointments.filter(
+                    (a) =>
+                      ((a.professional && selectedExtratoProf.name && a.professional.toLowerCase().includes(selectedExtratoProf.name.toLowerCase())) ||
+                      (selectedExtratoProf.name && a.professional && selectedExtratoProf.name.toLowerCase().includes(a.professional.toLowerCase()))) &&
+                      a.status !== 'CANCELADO'
+                  );
+
+                  if (profApts.length === 0) {
+                    return (
+                      <div className="p-8 rounded-2xl bg-[#f8f9fa] border border-[#eaedff] text-center flex flex-col items-center justify-center">
+                        <span className="material-symbols-outlined text-3xl text-[#7b7487] mb-1.5">receipt</span>
+                        <p className="text-xs font-semibold text-[#131b2e]">Nenhum procedimento registrado</p>
+                        <p className="text-[0.6875rem] text-[#7b7487] mt-0.5">
+                          Não há atendimentos concluídos ou confirmados para este profissional no período.
+                        </p>
+                      </div>
+                    );
+                  }
+
+                  return (
+                    <div className="border border-[#eaedff] rounded-2xl overflow-hidden shadow-xs">
+                      <div className="max-h-60 overflow-y-auto">
+                        <table className="w-full text-left text-xs border-collapse">
+                          <thead className="bg-[#f8f9fa] border-b border-[#eaedff] sticky top-0">
+                            <tr>
+                              <th className="py-2.5 px-3 font-bold text-[#7b7487]">Data / Hora</th>
+                              <th className="py-2.5 px-3 font-bold text-[#7b7487]">Cliente</th>
+                              <th className="py-2.5 px-3 font-bold text-[#7b7487]">Procedimento</th>
+                              <th className="py-2.5 px-3 font-bold text-[#7b7487] text-right">Valor Bruto</th>
+                              <th className="py-2.5 px-3 font-bold text-[#7b7487] text-right">Comissão</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-[#eaedff] bg-white">
+                            {profApts.map((apt) => {
+                              const aptPrice = Number(apt.price) || 0;
+                              const aptCommission = (aptPrice * selectedExtratoProf.commissionRate) / 100;
+                              return (
+                                <tr key={apt.id} className="hover:bg-[#f8f9fa] transition-colors">
+                                  <td className="py-2.5 px-3 text-[#131b2e] font-medium whitespace-nowrap">
+                                    {apt.date || 'Hoje'} às {apt.time || '10:00'}
+                                  </td>
+                                  <td className="py-2.5 px-3 font-semibold text-[#131b2e] whitespace-nowrap">
+                                    {apt.clientName || 'Cliente'}
+                                  </td>
+                                  <td className="py-2.5 px-3 text-[#4a4455]">
+                                    {apt.service || 'Atendimento'}
+                                  </td>
+                                  <td className="py-2.5 px-3 text-right text-[#131b2e] font-medium whitespace-nowrap">
+                                    R$ {aptPrice.toFixed(2)}
+                                  </td>
+                                  <td className="py-2.5 px-3 text-right font-bold text-emerald-700 whitespace-nowrap">
+                                    R$ {aptCommission.toFixed(2)}
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  );
+                })()}
+              </div>
+            </div>
+
+            {/* Modal Footer */}
+            <div className="p-4 bg-[#f8f9fa] border-t border-[#eaedff] flex items-center justify-between gap-3">
+              <button
+                type="button"
+                onClick={() => {
+                  window.print();
+                }}
+                className="px-4 py-2 rounded-xl bg-white hover:bg-slate-100 border border-[#eaedff] text-[#131b2e] text-xs font-semibold cursor-pointer transition-colors flex items-center gap-1.5"
+              >
+                <span className="material-symbols-outlined text-sm">print</span>
+                Imprimir Extrato
+              </button>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setSelectedExtratoProf(null)}
+                  className="px-4 py-2 rounded-xl bg-white hover:bg-slate-100 border border-[#eaedff] text-[#131b2e] text-xs font-semibold cursor-pointer transition-colors"
+                >
+                  Fechar
+                </button>
+                {!selectedExtratoProf.isPaid && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      handlePayCommission(selectedExtratoProf.profId, selectedExtratoProf.name);
+                      setSelectedExtratoProf(null);
+                    }}
+                    className="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm transition-all cursor-pointer flex items-center gap-1.5"
+                  >
+                    <span className="material-symbols-outlined text-sm">check_circle</span>
+                    Dar Baixa no Repasse
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Exportar Extrato Consolidado Geral */}
+      {isExportModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-in fade-in duration-150"
+          onClick={() => setIsExportModalOpen(false)}
+        >
+          <div
+            className="bg-white rounded-3xl max-w-2xl w-full shadow-2xl border border-[#eaedff] overflow-hidden animate-in zoom-in-95 duration-200 flex flex-col max-h-[90vh]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Header */}
+            <div className="p-5 bg-gradient-to-r from-[#f7f8ff] via-[#f2f3ff] to-purple-50 border-b border-[#eaedff] flex items-center justify-between">
+              <div className="flex items-center gap-3">
+                <div className="w-11 h-11 rounded-2xl bg-[#7c3aed] text-white flex items-center justify-center font-bold text-base shadow-sm">
+                  <span className="material-symbols-outlined text-2xl">receipt_long</span>
+                </div>
+                <div>
+                  <h3 className="font-bold text-lg text-[#131b2e]">
+                    Extrato Consolidado & Fechamento Financeiro
+                  </h3>
+                  <p className="text-xs text-[#7b7487] mt-0.5">
+                    {activeTenant?.name || 'Empresa'} • Relatório de fluxo de caixa e conciliação
+                  </p>
+                </div>
+              </div>
+              <button
+                onClick={() => setIsExportModalOpen(false)}
+                className="p-1.5 rounded-xl text-[#7b7487] hover:bg-white hover:text-[#131b2e] cursor-pointer transition-colors"
+                type="button"
+              >
+                <span className="material-symbols-outlined text-[1.25rem]">close</span>
+              </button>
+            </div>
+
+            {/* Body */}
+            <div className="p-6 overflow-y-auto space-y-5">
+              {/* Export Type Cards */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <button
+                  type="button"
+                  onClick={() => {
+                    handleExportCSV();
+                  }}
+                  className="p-4 rounded-2xl bg-emerald-50/70 hover:bg-emerald-100/70 border border-emerald-200 text-left transition-all cursor-pointer group flex items-start gap-3"
+                >
+                  <div className="w-10 h-10 rounded-xl bg-emerald-600 text-white flex items-center justify-center font-bold shadow-xs">
+                    <span className="material-symbols-outlined text-xl">table_view</span>
+                  </div>
+                  <div>
+                    <h4 className="font-bold text-sm text-emerald-950 flex items-center gap-1">
+                      Exportar Planilha Excel (.CSV)
+                      <span className="material-symbols-outlined text-xs group-hover:translate-x-0.5 transition-transform">arrow_forward</span>
+                    </h4>
+                    <p className="text-[0.6875rem] text-emerald-800 mt-0.5">
+                      Baixa instantaneamente todos os lançamentos para Excel ou Google Planilhas.
+                    </p>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    window.print();
+                  }}
+                  className="p-4 rounded-2xl bg-purple-50/70 hover:bg-purple-100/70 border border-purple-200 text-left transition-all cursor-pointer group flex items-start gap-3"
+                >
+                  <div className="w-10 h-10 rounded-xl bg-[#7c3aed] text-white flex items-center justify-center font-bold shadow-xs">
+                    <span className="material-symbols-outlined text-xl">print</span>
+                  </div>
+                  <div>
+                    <h4 className="font-bold text-sm text-[#131b2e] flex items-center gap-1">
+                      Imprimir Extrato / Salvar em PDF
+                      <span className="material-symbols-outlined text-xs group-hover:translate-x-0.5 transition-transform">arrow_forward</span>
+                    </h4>
+                    <p className="text-[0.6875rem] text-[#7b7487] mt-0.5">
+                      Gera a versão formatada para conferência contábil, arquivamento ou envio.
+                    </p>
+                  </div>
+                </button>
+              </div>
+
+              {/* Financial Summary KPIs */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div className="p-3.5 rounded-2xl bg-[#f8f9fa] border border-[#eaedff]">
+                  <span className="text-[0.6875rem] font-medium text-[#7b7487] block">Receitas Realizadas</span>
+                  <span className="text-base font-bold text-emerald-600 mt-0.5 block">
+                    R$ {totalReceitas.toFixed(2)}
+                  </span>
+                </div>
+                <div className="p-3.5 rounded-2xl bg-[#f8f9fa] border border-[#eaedff]">
+                  <span className="text-[0.6875rem] font-medium text-[#7b7487] block">Despesas Operacionais</span>
+                  <span className="text-base font-bold text-rose-600 mt-0.5 block">
+                    R$ {totalDespesas.toFixed(2)}
+                  </span>
+                </div>
+                <div className="p-3.5 rounded-2xl bg-[#f8f9fa] border border-[#eaedff]">
+                  <span className="text-[0.6875rem] font-medium text-[#7b7487] block">Saldo Líquido</span>
+                  <span className="text-base font-extrabold text-[#7c3aed] mt-0.5 block">
+                    R$ {saldoLiquido.toFixed(2)}
+                  </span>
+                </div>
+                <div className="p-3.5 rounded-2xl bg-[#f8f9fa] border border-[#eaedff]">
+                  <span className="text-[0.6875rem] font-medium text-[#7b7487] block">Total de Lançamentos</span>
+                  <span className="text-base font-bold text-[#131b2e] mt-0.5 block">
+                    {allTransactions.length} registros
+                  </span>
+                </div>
+              </div>
+
+              {/* Recent Transactions Preview */}
+              <div>
+                <h4 className="text-xs font-bold text-[#131b2e] uppercase tracking-wider mb-2 flex items-center gap-1.5">
+                  <span className="material-symbols-outlined text-sm text-[#7c3aed]">list_alt</span>
+                  Prévia dos Lançamentos no Período
+                </h4>
+
+                {allTransactions.length === 0 ? (
+                  <div className="p-6 rounded-2xl bg-[#f8f9fa] border border-[#eaedff] text-center">
+                    <p className="text-xs font-semibold text-[#131b2e]">Nenhum lançamento no período</p>
+                  </div>
+                ) : (
+                  <div className="border border-[#eaedff] rounded-2xl overflow-hidden shadow-xs">
+                    <div className="max-h-52 overflow-y-auto">
+                      <table className="w-full text-left text-xs border-collapse">
+                        <thead className="bg-[#f8f9fa] border-b border-[#eaedff] sticky top-0">
+                          <tr>
+                            <th className="py-2 px-3 font-bold text-[#7b7487]">Data/Hora</th>
+                            <th className="py-2 px-3 font-bold text-[#7b7487]">Tipo</th>
+                            <th className="py-2 px-3 font-bold text-[#7b7487]">Descrição</th>
+                            <th className="py-2 px-3 font-bold text-[#7b7487]">Forma</th>
+                            <th className="py-2 px-3 font-bold text-[#7b7487] text-right">Valor</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-[#eaedff] bg-white">
+                          {allTransactions.slice(0, 15).map((t) => (
+                            <tr key={t.id} className="hover:bg-[#f8f9fa] transition-colors">
+                              <td className="py-2 px-3 text-[#131b2e] font-medium whitespace-nowrap">
+                                {t.time}
+                              </td>
+                              <td className="py-2 px-3 whitespace-nowrap">
+                                <span
+                                  className={`px-2 py-0.5 rounded-full text-[0.625rem] font-bold ${
+                                    t.type === 'receita'
+                                      ? 'bg-emerald-100 text-emerald-800'
+                                      : 'bg-rose-100 text-rose-800'
+                                  }`}
+                                >
+                                  {t.type === 'receita' ? '+ Entrada' : '- Saída'}
+                                </span>
+                              </td>
+                              <td className="py-2 px-3 font-semibold text-[#131b2e]">
+                                {t.clientOrBeneficiary}
+                                <span className="text-[0.625rem] text-[#7b7487] block font-normal">
+                                  {t.serviceOrCategory}
+                                </span>
+                              </td>
+                              <td className="py-2 px-3 text-[#7b7487] whitespace-nowrap">{t.method}</td>
+                              <td
+                                className={`py-2 px-3 text-right font-bold whitespace-nowrap ${
+                                  t.type === 'receita' ? 'text-emerald-700' : 'text-rose-600'
+                                }`}
+                              >
+                                {t.type === 'receita' ? '+' : '-'} R$ {t.value.toFixed(2)}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Footer */}
+            <div className="p-4 bg-[#f8f9fa] border-t border-[#eaedff] flex items-center justify-between gap-3">
+              <button
+                type="button"
+                onClick={handleExportCSV}
+                className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs transition-colors flex items-center gap-1.5 cursor-pointer"
+              >
+                <span className="material-symbols-outlined text-sm">table_view</span>
+                Baixar Planilha CSV
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setIsExportModalOpen(false)}
+                className="px-5 py-2 rounded-xl bg-white hover:bg-slate-100 border border-[#eaedff] text-[#131b2e] text-xs font-semibold cursor-pointer transition-colors"
+              >
+                Fechar
+              </button>
+            </div>
           </div>
         </div>
       )}
