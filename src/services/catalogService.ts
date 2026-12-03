@@ -30,7 +30,7 @@ function mapDbProfessional(row: any): Professional {
     role: row.role || 'Especialista',
     initials: initials || 'PR',
     activeAppointments: 0,
-    capacityPercent: 75,
+    capacityPercent: 0,
     colorClass: row.color_class || 'bg-purple-600',
     photo: row.photo_url || undefined,
   };

@@ -160,7 +160,7 @@ export const AgendaView: React.FC<AgendaViewProps> = ({
         role: 'Especialista',
         initials: name.slice(0, 2).toUpperCase(),
         activeAppointments: 0,
-        capacityPercent: 70,
+        capacityPercent: 0,
         colorClass: 'bg-[#7c3aed]',
       }));
     }
@@ -171,7 +171,7 @@ export const AgendaView: React.FC<AgendaViewProps> = ({
         role: 'Responsável',
         initials: (activeTenant?.ownerName || 'PR').slice(0, 2).toUpperCase(),
         activeAppointments: 0,
-        capacityPercent: 80,
+        capacityPercent: 0,
         colorClass: 'bg-[#7c3aed]',
       },
     ];

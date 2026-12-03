@@ -149,11 +149,20 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   }, [appointments]);
 
   const totalPeriodRevenue = useMemo(() => {
-    const sum7d = chartDays.reduce((acc, d) => acc + d.rawValue, 0);
-    if (revenueRange === '7 dias') return sum7d;
-    if (revenueRange === '30 dias') return sum7d * 4.2;
-    return sum7d * 12.5;
-  }, [chartDays, revenueRange]);
+    const daysBack = revenueRange === '7 dias' ? 7 : revenueRange === '30 dias' ? 30 : 90;
+    const cutoff = new Date();
+    cutoff.setHours(0, 0, 0, 0);
+    cutoff.setDate(cutoff.getDate() - daysBack);
+
+    return appointments.reduce((acc, apt) => {
+      if (apt.status === 'CANCELADO' || apt.status === 'NAO_COMPARECEU') return acc;
+      if (apt.date) {
+        const d = new Date(`${apt.date}T00:00:00`);
+        if (!isNaN(d.getTime()) && d < cutoff) return acc;
+      }
+      return acc + (Number(apt.price) || 0);
+    }, 0);
+  }, [appointments, revenueRange]);
 
   const filteredUpcoming = useMemo(() => {
     if (statusFilter === 'todos') return upcomingAppointments;
@@ -162,20 +171,29 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     );
   }, [upcomingAppointments, statusFilter]);
 
-  // Professionals with dynamic counts
+  // Professionals with real dynamic counts & occupancy (0 agendamentos = 0%)
   const dynamicProfessionals = useMemo(() => {
     if (professionals.length === 0) {
       return [];
     }
+    const todayIso = new Date().toISOString().split('T')[0];
     return professionals.map((prof) => {
-      const profApts = appointments.filter(
-        (a) => a.professional?.toLowerCase().includes(prof.name.toLowerCase()) ||
-               prof.name?.toLowerCase().includes(a.professional?.toLowerCase())
-      );
+      const profApts = appointments.filter((a) => {
+        if (a.status === 'CANCELADO' || a.status === 'NAO_COMPARECEU') return false;
+        const matchesProf =
+          (a.professionalId && a.professionalId === prof.id) ||
+          (a.professional && a.professional.toLowerCase().trim() === prof.name.toLowerCase().trim());
+        if (!matchesProf) return false;
+        return !a.date || a.date === todayIso;
+      });
+      const bookedMinutes = profApts.reduce((sum, a) => {
+        const mins = parseInt(String(a.duration || '45').replace(/\D/g, ''), 10) || 45;
+        return sum + mins;
+      }, 0);
       return {
         ...prof,
         activeAppointments: profApts.length,
-        capacityPercent: Math.min(100, Math.max(20, profApts.length * 20)),
+        capacityPercent: profApts.length === 0 ? 0 : Math.min(100, Math.round((bookedMinutes / 480) * 100)),
       };
     });
   }, [professionals, appointments]);

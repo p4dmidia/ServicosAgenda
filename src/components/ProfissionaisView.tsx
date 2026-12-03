@@ -240,7 +240,39 @@ export const ProfissionaisView: React.FC<ProfissionaisViewProps> = ({
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
-          {professionals.map((prof) => (
+          {professionals.map((prof) => {
+            const todayIso = new Date().toISOString().split('T')[0];
+            const profTodayApts = appointments.filter((apt) => {
+              if (apt.status === 'CANCELADO' || apt.status === 'NAO_COMPARECEU') return false;
+              const matchesProf =
+                (apt.professionalId && apt.professionalId === prof.id) ||
+                (apt.professional && apt.professional.toLowerCase().trim() === prof.name.toLowerCase().trim());
+              if (!matchesProf) return false;
+              return !apt.date || apt.date === todayIso;
+            });
+
+            const bookedMinutes = profTodayApts.reduce((sum, apt) => {
+              const mins = parseInt(String(apt.duration || '45').replace(/\D/g, ''), 10) || 45;
+              return sum + mins;
+            }, 0);
+
+            const savedSchedule =
+              activeTenant?.settings?.professionalSchedules?.[prof.id] ||
+              activeTenant?.settings?.professionalSchedules?.[prof.name];
+            const toMinutes = (hhmm: string, fallback: number) => {
+              const parts = (hhmm || '').split(':').map(Number);
+              return parts.length === 2 && !isNaN(parts[0]) && !isNaN(parts[1]) ? parts[0] * 60 + parts[1] : fallback;
+            };
+            const openMin = toMinutes(savedSchedule?.open || activeTenant?.settings?.businessHours?.open || '08:00', 480);
+            const closeMin = toMinutes(savedSchedule?.close || activeTenant?.settings?.businessHours?.close || '19:00', 1140);
+            const lunchStart = toMinutes(savedSchedule?.lunchStart || '12:00', 720);
+            const lunchEnd = toMinutes(savedSchedule?.lunchEnd || '13:00', 780);
+            const lunchDuration = lunchEnd > lunchStart ? lunchEnd - lunchStart : 0;
+            const availableMinutes = Math.max(60, closeMin - openMin - lunchDuration);
+            const occupancyPercent =
+              profTodayApts.length === 0 ? 0 : Math.min(100, Math.round((bookedMinutes / availableMinutes) * 100));
+
+            return (
             <div
               key={prof.id}
               className="p-5 rounded-xl bg-white border border-[#eaedff] shadow-sm flex flex-col justify-between hover:shadow-md transition-shadow relative group"
@@ -290,16 +322,16 @@ export const ProfissionaisView: React.FC<ProfissionaisViewProps> = ({
               <div className="my-5 flex flex-col gap-2.5">
                 <div className="flex items-center justify-between text-xs">
                   <span className="text-[#4a4455]">Atendimentos do dia</span>
-                  <span className="font-bold text-[#131b2e]">{prof.activeAppointments || 0} consultas</span>
+                  <span className="font-bold text-[#131b2e]">{profTodayApts.length} consultas</span>
                 </div>
                 <div className="flex items-center justify-between text-xs">
                   <span className="text-[#4a4455]">Taxa de ocupação</span>
-                  <span className="font-bold text-[#630ed4]">{prof.capacityPercent || 75}%</span>
+                  <span className="font-bold text-[#630ed4]">{occupancyPercent}%</span>
                 </div>
                 <div className="w-full h-2 rounded-full bg-[#e2e7ff] overflow-hidden">
                   <div
-                    className="h-full bg-[#7c3aed] rounded-full"
-                    style={{ width: `${prof.capacityPercent || 75}%` }}
+                    className="h-full bg-[#7c3aed] rounded-full transition-all duration-300"
+                    style={{ width: `${occupancyPercent}%` }}
                   />
                 </div>
               </div>
@@ -320,7 +352,8 @@ export const ProfissionaisView: React.FC<ProfissionaisViewProps> = ({
                 </button>
               </div>
             </div>
-          ))}
+            );
+          })}
         </div>
       )}
 
