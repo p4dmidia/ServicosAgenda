@@ -19,9 +19,9 @@ export function getDefaultZapiConfig(): ZapiConfig {
   } catch (e) {}
 
   return {
-    instanceId: envId || '3FA335BAF53E819B2563A2BBE8F80791',
-    token: envToken || 'CF01E35508F75E41D0C1CB47',
-    clientToken: envClientToken || 'F668237b2fe0c4a7ead4f247afa68f35fS',
+    instanceId: envId,
+    token: envToken,
+    clientToken: envClientToken,
   };
 }
 

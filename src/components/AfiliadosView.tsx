@@ -1,116 +1,17 @@
 import React, { useState, useEffect } from 'react';
 import { useTenant } from '../context/TenantContext';
 import { AfiliadoItem, AfiliadoLead } from '../types';
+import {
+  fetchAffiliatesFromSupabase,
+  createAffiliateInSupabase,
+  settleAffiliatePayoutInSupabase,
+  fetchAffiliateLeadsFromSupabase,
+} from '../services/affiliateService';
 
 interface AfiliadosViewProps {
   onTriggerToast: (msg: string) => void;
   onOpenWhatsAppChat?: (phone?: string, name?: string) => void;
 }
-
-const DEFAULT_AFILIADOS: AfiliadoItem[] = [
-  {
-    id: 'afil-1',
-    name: 'Rodrigo Mendes Consultoria',
-    email: 'rodrigo@mendesgestao.com.br',
-    phone: '+55 11 98112-9900',
-    referralCode: 'MENDES20',
-    referralLink: 'https://servicosagenda.com.br/convite?ref=MENDES20',
-    commissionPercent: 20,
-    totalLeads: 18,
-    totalConversions: 8,
-    totalCommissionEarned: 3580.0,
-    totalCommissionPaid: 3100.0,
-    pendingBalance: 480.0,
-    status: 'Ativo',
-    pixKey: 'rodrigo@mendesgestao.com.br',
-    joinedAt: '12/03/2026',
-  },
-  {
-    id: 'afil-2',
-    name: 'Agência Barbearia Lucrativa',
-    email: 'contato@barbearialucrativa.com',
-    phone: '+55 11 97433-8822',
-    referralCode: 'BARBERPRO',
-    referralLink: 'https://servicosagenda.com.br/convite?ref=BARBERPRO',
-    commissionPercent: 25,
-    totalLeads: 24,
-    totalConversions: 12,
-    totalCommissionEarned: 5890.0,
-    totalCommissionPaid: 4990.0,
-    pendingBalance: 900.0,
-    status: 'Ativo',
-    pixKey: '11974338822',
-    joinedAt: '05/04/2026',
-  },
-  {
-    id: 'afil-3',
-    name: 'Dra. Juliana Peixoto (Influencer Estética)',
-    email: 'dra.juliana@esteticaexpert.com',
-    phone: '+55 21 99887-5544',
-    referralCode: 'ESTETICAEXPERT',
-    referralLink: 'https://servicosagenda.com.br/convite?ref=ESTETICAEXPERT',
-    commissionPercent: 20,
-    totalLeads: 31,
-    totalConversions: 9,
-    totalCommissionEarned: 4120.0,
-    totalCommissionPaid: 4120.0,
-    pendingBalance: 0.0,
-    status: 'Ativo',
-    pixKey: 'juliana.peixoto@pix.me',
-    joinedAt: '18/05/2026',
-  },
-];
-
-const DEFAULT_LEADS: AfiliadoLead[] = [
-  {
-    id: 'lead-1',
-    afiliadoId: 'afil-1',
-    afiliadoName: 'Rodrigo Mendes Consultoria',
-    clinicName: 'Clínica Dermato Prime Alphaville',
-    ownerName: 'Dra. Helena Duarte',
-    planName: 'Ouro (R$ 349/mês)',
-    monthlyValue: 349.0,
-    commissionValue: 69.8,
-    status: 'Assinante Ativo',
-    signupDate: '15/06/2026',
-  },
-  {
-    id: 'lead-2',
-    afiliadoId: 'afil-2',
-    afiliadoName: 'Agência Barbearia Lucrativa',
-    clinicName: 'The Barber House Morumbi',
-    ownerName: 'Thiago Faria',
-    planName: 'Prata (R$ 249/mês)',
-    monthlyValue: 249.0,
-    commissionValue: 62.25,
-    status: 'Assinante Ativo',
-    signupDate: '02/07/2026',
-  },
-  {
-    id: 'lead-3',
-    afiliadoId: 'afil-3',
-    afiliadoName: 'Dra. Juliana Peixoto',
-    clinicName: 'Instituto Facial Bela Arte',
-    ownerName: 'Cláudia Rocha',
-    planName: 'Ouro (R$ 349/mês)',
-    monthlyValue: 349.0,
-    commissionValue: 69.8,
-    status: 'Assinante Ativo',
-    signupDate: '28/07/2026',
-  },
-  {
-    id: 'lead-4',
-    afiliadoId: 'afil-2',
-    afiliadoName: 'Agência Barbearia Lucrativa',
-    clinicName: 'Studio Viking Navalha',
-    ownerName: 'Felipe Santana',
-    planName: 'Bronze (R$ 149/mês)',
-    monthlyValue: 149.0,
-    commissionValue: 37.25,
-    status: 'Em Teste',
-    signupDate: '01/09/2026',
-  },
-];
 
 export const AfiliadosView: React.FC<AfiliadosViewProps> = ({
   onTriggerToast,
@@ -120,128 +21,52 @@ export const AfiliadosView: React.FC<AfiliadosViewProps> = ({
   const [activeTab, setActiveTab] = useState<'afiliados' | 'leads' | 'configuracao'>('afiliados');
   const [searchTerm, setSearchTerm] = useState('');
 
-  // Regras Globais do Programa de Afiliados
-  const [ruleCommission, setRuleCommission] = useState<number>(() => {
-    if (activeTenant?.settings?.afiliadosConfig?.defaultCommissionPercent !== undefined) {
-      return activeTenant.settings.afiliadosConfig.defaultCommissionPercent;
-    }
-    if (activeTenant?.id) {
-      try {
-        const raw = localStorage.getItem(`afiliados_rules_${activeTenant.id}`) || localStorage.getItem('afiliados_rules_global');
-        if (raw) {
-          const parsed = JSON.parse(raw);
-          if (parsed.defaultCommissionPercent !== undefined) return Number(parsed.defaultCommissionPercent);
-        }
-      } catch {}
-    }
-    return 20;
-  });
-
-  const [rulePayoutDay, setRulePayoutDay] = useState<number>(() => {
-    if (activeTenant?.settings?.afiliadosConfig?.payoutDay !== undefined) {
-      return activeTenant.settings.afiliadosConfig.payoutDay;
-    }
-    if (activeTenant?.id) {
-      try {
-        const raw = localStorage.getItem(`afiliados_rules_${activeTenant.id}`) || localStorage.getItem('afiliados_rules_global');
-        if (raw) {
-          const parsed = JSON.parse(raw);
-          if (parsed.payoutDay !== undefined) return Number(parsed.payoutDay);
-        }
-      } catch {}
-    }
-    return 10;
-  });
-
-  const [ruleCookieDays, setRuleCookieDays] = useState<number>(() => {
-    if (activeTenant?.settings?.afiliadosConfig?.cookieDays !== undefined) {
-      return activeTenant.settings.afiliadosConfig.cookieDays;
-    }
-    if (activeTenant?.id) {
-      try {
-        const raw = localStorage.getItem(`afiliados_rules_${activeTenant.id}`) || localStorage.getItem('afiliados_rules_global');
-        if (raw) {
-          const parsed = JSON.parse(raw);
-          if (parsed.cookieDays !== undefined) return Number(parsed.cookieDays);
-        }
-      } catch {}
-    }
-    return 60;
-  });
-
+  // Regras Globais do Programa de Afiliados (lidas do Supabase)
+  const [ruleCommission, setRuleCommission] = useState<number>(
+    activeTenant?.settings?.afiliadosConfig?.defaultCommissionPercent ?? 20
+  );
+  const [rulePayoutDay, setRulePayoutDay] = useState<number>(
+    activeTenant?.settings?.afiliadosConfig?.payoutDay ?? 10
+  );
+  const [ruleCookieDays, setRuleCookieDays] = useState<number>(
+    activeTenant?.settings?.afiliadosConfig?.cookieDays ?? 60
+  );
   const [isSavingRules, setIsSavingRules] = useState(false);
 
-  // Parceiros Cadastrados
-  const [afiliados, setAfiliados] = useState<AfiliadoItem[]>(() => {
-    if (activeTenant?.settings?.afiliadosList && Array.isArray(activeTenant.settings.afiliadosList) && activeTenant.settings.afiliadosList.length > 0) {
-      return activeTenant.settings.afiliadosList;
-    }
-    if (activeTenant?.id) {
-      try {
-        const raw = localStorage.getItem(`afiliados_items_${activeTenant.id}`);
-        if (raw) {
-          const parsed = JSON.parse(raw);
-          if (Array.isArray(parsed) && parsed.length > 0) return parsed;
-        }
-      } catch {}
-    }
-    return DEFAULT_AFILIADOS;
-  });
+  const [afiliados, setAfiliados] = useState<AfiliadoItem[]>([]);
+  const [leads, setLeads] = useState<AfiliadoLead[]>([]);
 
-  // Clínicas e Barbearias indicadas pelos parceiros
-  const [leads, setLeads] = useState<AfiliadoLead[]>(() => {
-    if (activeTenant?.settings?.afiliadosLeads && Array.isArray(activeTenant.settings.afiliadosLeads) && activeTenant.settings.afiliadosLeads.length > 0) {
-      return activeTenant.settings.afiliadosLeads;
-    }
-    if (activeTenant?.id) {
-      try {
-        const raw = localStorage.getItem(`afiliados_leads_${activeTenant.id}`);
-        if (raw) {
-          const parsed = JSON.parse(raw);
-          if (Array.isArray(parsed) && parsed.length > 0) return parsed;
-        }
-      } catch {}
-    }
-    return DEFAULT_LEADS;
-  });
-
-  // Sincroniza dados quando o tenant ativo mudar
+  // Carrega dados reais de affiliates e affiliate_leads do Supabase
   useEffect(() => {
-    if (!activeTenant?.id) return;
+    if (!activeTenant?.id) {
+      setAfiliados([]);
+      setLeads([]);
+      return;
+    }
 
-    try {
-      const rawRules = localStorage.getItem(`afiliados_rules_${activeTenant.id}`) || localStorage.getItem('afiliados_rules_global');
-      if (activeTenant.settings?.afiliadosConfig) {
-        setRuleCommission(activeTenant.settings.afiliadosConfig.defaultCommissionPercent ?? 20);
-        setRulePayoutDay(activeTenant.settings.afiliadosConfig.payoutDay ?? 10);
-        setRuleCookieDays(activeTenant.settings.afiliadosConfig.cookieDays ?? 60);
-      } else if (rawRules) {
-        const parsed = JSON.parse(rawRules);
-        if (parsed.defaultCommissionPercent !== undefined) setRuleCommission(Number(parsed.defaultCommissionPercent));
-        if (parsed.payoutDay !== undefined) setRulePayoutDay(Number(parsed.payoutDay));
-        if (parsed.cookieDays !== undefined) setRuleCookieDays(Number(parsed.cookieDays));
-      }
-    } catch {}
+    if (activeTenant.settings?.afiliadosConfig) {
+      setRuleCommission(activeTenant.settings.afiliadosConfig.defaultCommissionPercent ?? 20);
+      setRulePayoutDay(activeTenant.settings.afiliadosConfig.payoutDay ?? 10);
+      setRuleCookieDays(activeTenant.settings.afiliadosConfig.cookieDays ?? 60);
+    }
 
-    try {
-      const rawAfiliados = localStorage.getItem(`afiliados_items_${activeTenant.id}`);
-      if (activeTenant.settings?.afiliadosList && activeTenant.settings.afiliadosList.length > 0) {
-        setAfiliados(activeTenant.settings.afiliadosList);
-      } else if (rawAfiliados) {
-        const parsed = JSON.parse(rawAfiliados);
-        if (Array.isArray(parsed) && parsed.length > 0) setAfiliados(parsed);
-      }
-    } catch {}
+    let isMounted = true;
+    Promise.all([
+      fetchAffiliatesFromSupabase(activeTenant.id),
+      fetchAffiliateLeadsFromSupabase(activeTenant.id),
+    ])
+      .then(([affs, lds]) => {
+        if (!isMounted) return;
+        setAfiliados(affs);
+        setLeads(lds);
+      })
+      .catch((err) => {
+        console.error('Erro ao carregar afiliados do Supabase:', err);
+      });
 
-    try {
-      const rawLeads = localStorage.getItem(`afiliados_leads_${activeTenant.id}`);
-      if (activeTenant.settings?.afiliadosLeads && activeTenant.settings.afiliadosLeads.length > 0) {
-        setLeads(activeTenant.settings.afiliadosLeads);
-      } else if (rawLeads) {
-        const parsed = JSON.parse(rawLeads);
-        if (Array.isArray(parsed) && parsed.length > 0) setLeads(parsed);
-      }
-    } catch {}
+    return () => {
+      isMounted = false;
+    };
   }, [activeTenant?.id]);
 
   // Modais
@@ -278,6 +103,7 @@ export const AfiliadosView: React.FC<AfiliadosViewProps> = ({
   };
 
   const handleSaveRules = async () => {
+    if (!activeTenant?.id) return;
     setIsSavingRules(true);
     const newRules = {
       defaultCommissionPercent: Number(ruleCommission) || 20,
@@ -286,24 +112,16 @@ export const AfiliadosView: React.FC<AfiliadosViewProps> = ({
     };
 
     try {
-      if (activeTenant?.id) {
-        localStorage.setItem(`afiliados_rules_${activeTenant.id}`, JSON.stringify(newRules));
-      }
-      localStorage.setItem('afiliados_rules_global', JSON.stringify(newRules));
-
-      if (activeTenant?.id) {
-        await updateTenant(activeTenant.id, {
-          settings: {
-            ...activeTenant.settings,
-            afiliadosConfig: newRules,
-          },
-        });
-      }
-
-      onTriggerToast('Diretrizes e regras do programa salvas com sucesso!');
-    } catch (err) {
+      await updateTenant(activeTenant.id, {
+        settings: {
+          ...activeTenant.settings,
+          afiliadosConfig: newRules,
+        },
+      });
+      onTriggerToast('Diretrizes e regras do programa salvas no banco de dados!');
+    } catch (err: any) {
       console.error('Erro ao salvar regras de afiliados:', err);
-      onTriggerToast('Diretrizes e regras do programa salvas com sucesso!');
+      onTriggerToast(err?.message || 'Erro ao salvar regras no banco de dados.');
     } finally {
       setIsSavingRules(false);
     }
@@ -311,78 +129,49 @@ export const AfiliadosView: React.FC<AfiliadosViewProps> = ({
 
   const handleCreateAfiliado = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!formName || !formEmail) return;
+    if (!formName.trim() || !formEmail.trim() || !activeTenant?.id) return;
 
-    const code = formCode || formName.split(' ')[0].toUpperCase() + 'SAAS';
-    const newAfil: AfiliadoItem = {
-      id: `afil-${Date.now()}`,
-      name: formName,
-      email: formEmail,
-      phone: formPhone || '+55 11 99999-9999',
-      referralCode: code,
-      referralLink: `https://servicosagenda.com.br/convite?ref=${code}`,
-      commissionPercent: parseInt(formPercent) || ruleCommission || 20,
-      totalLeads: 0,
-      totalConversions: 0,
-      totalCommissionEarned: 0,
-      totalCommissionPaid: 0,
-      pendingBalance: 0,
-      status: 'Ativo',
-      pixKey: formPix || formEmail,
-      joinedAt: 'Hoje',
-    };
+    const code = (formCode || formName.split(' ')[0] + 'SAAS').toUpperCase().replace(/[^A-Z0-9]/g, '');
+    const origin = typeof window !== 'undefined' ? window.location.origin : 'https://servicosagenda.com.br';
 
-    const updated = [newAfil, ...afiliados];
-    setAfiliados(updated);
-
-    if (activeTenant?.id) {
-      localStorage.setItem(`afiliados_items_${activeTenant.id}`, JSON.stringify(updated));
-      updateTenant(activeTenant.id, {
-        settings: {
-          ...activeTenant.settings,
-          afiliadosList: updated,
-        },
+    try {
+      const created = await createAffiliateInSupabase(activeTenant.id, {
+        name: formName.trim(),
+        email: formEmail.trim(),
+        phone: formPhone.trim(),
+        referralCode: code,
+        referralLink: `${origin}/landing?ref=${code}`,
+        commissionPercent: parseInt(formPercent, 10) || ruleCommission || 20,
+        pixKey: formPix.trim() || formEmail.trim(),
       });
-    }
 
-    setIsNewAfiliadoModalOpen(false);
-    setFormName('');
-    setFormEmail('');
-    setFormPhone('');
-    setFormCode('');
-    setFormPix('');
-    onTriggerToast(`Parceiro ${newAfil.name} cadastrado com sucesso!`);
+      setAfiliados((prev) => [created, ...prev]);
+      setIsNewAfiliadoModalOpen(false);
+      setFormName('');
+      setFormEmail('');
+      setFormPhone('');
+      setFormCode('');
+      setFormPix('');
+      onTriggerToast(`Parceiro ${created.name} salvo no banco de dados!`);
+    } catch (err: any) {
+      onTriggerToast(err?.message || 'Erro ao cadastrar parceiro no banco de dados.');
+    }
   };
 
-  const handleConfirmPixPayment = () => {
-    if (!selectedAfiliadoForPay) return;
+  const handleConfirmPixPayment = async () => {
+    if (!selectedAfiliadoForPay || !activeTenant?.id) return;
 
     const amount = selectedAfiliadoForPay.pendingBalance;
-    const updated = afiliados.map((a) => {
-      if (a.id === selectedAfiliadoForPay.id) {
-        return {
-          ...a,
-          totalCommissionPaid: a.totalCommissionPaid + amount,
-          pendingBalance: 0,
-        };
-      }
-      return a;
-    });
-
-    setAfiliados(updated);
-
-    if (activeTenant?.id) {
-      localStorage.setItem(`afiliados_items_${activeTenant.id}`, JSON.stringify(updated));
-      updateTenant(activeTenant.id, {
-        settings: {
-          ...activeTenant.settings,
-          afiliadosList: updated,
-        },
-      });
+    try {
+      const updatedAffiliate = await settleAffiliatePayoutInSupabase(activeTenant.id, selectedAfiliadoForPay);
+      setAfiliados((prev) =>
+        prev.map((a) => (a.id === updatedAffiliate.id ? updatedAffiliate : a))
+      );
+      setIsPayPixModalOpen(false);
+      onTriggerToast(`Repasse Pix de R$ ${amount.toFixed(2)} registrado no banco para ${updatedAffiliate.name}!`);
+    } catch (err: any) {
+      onTriggerToast(err?.message || 'Erro ao registrar repasse no banco de dados.');
     }
-
-    setIsPayPixModalOpen(false);
-    onTriggerToast(`Repasse Pix de R$ ${amount.toFixed(2)} liquidado para ${selectedAfiliadoForPay.name}!`);
   };
 
   return (

@@ -56,18 +56,8 @@ export const ProfissionaisView: React.FC<ProfissionaisViewProps> = ({
   const handleOpenEscala = (prof: Professional) => {
     setSelectedProfEscala(prof);
 
-    // Recupera dados salvos do tenant settings ou localStorage
-    let savedSchedule = activeTenant?.settings?.professionalSchedules?.[prof.id] || activeTenant?.settings?.professionalSchedules?.[prof.name];
-    if (!savedSchedule) {
-      try {
-        const localRaw = (activeTenant?.id ? localStorage.getItem(`escala_prof_${activeTenant.id}_${prof.id}`) : null) || localStorage.getItem(`escala_prof_${prof.id}`);
-        if (localRaw) {
-          savedSchedule = JSON.parse(localRaw);
-        }
-      } catch (e) {
-        // ignore
-      }
-    }
+    // Recupera dados salvos do tenant settings (Supabase)
+    const savedSchedule = activeTenant?.settings?.professionalSchedules?.[prof.id] || activeTenant?.settings?.professionalSchedules?.[prof.name];
 
     setEscalaDays(
       savedSchedule?.workDays ||
@@ -100,17 +90,7 @@ export const ProfissionaisView: React.FC<ProfissionaisViewProps> = ({
         intervalMinutes: Number(escalaInterval) || 30,
       };
 
-      // 1. Salva em localStorage para acesso imediato e offline
-      try {
-        if (activeTenant?.id) {
-          localStorage.setItem(`escala_prof_${activeTenant.id}_${selectedProfEscala.id}`, JSON.stringify(scheduleData));
-        }
-        localStorage.setItem(`escala_prof_${selectedProfEscala.id}`, JSON.stringify(scheduleData));
-      } catch (e) {
-        // ignore
-      }
-
-      // 2. Persiste no Supabase / TenantContext
+      // Persiste diretamente no Supabase via TenantContext
       if (activeTenant?.id) {
         const existingSchedules = activeTenant.settings?.professionalSchedules || {};
         await updateTenant(activeTenant.id, {

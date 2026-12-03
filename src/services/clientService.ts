@@ -1,9 +1,11 @@
 import { supabase } from '../lib/supabase';
 import { Client } from '../types';
+import { Database } from '../types/database.types';
 
 export function mapDbClientToAppClient(row: any): Client {
   const initials = (row.name || 'Cliente')
     .split(' ')
+    .filter(Boolean)
     .map((n: string) => n[0])
     .slice(0, 2)
     .join('')
@@ -24,24 +26,21 @@ export function mapDbClientToAppClient(row: any): Client {
   };
 }
 
-export async function fetchClientsFromSupabase(tenantId?: string, tenantSlugOrName?: string): Promise<Client[]> {
+export async function fetchClientsFromSupabase(tenantId?: string, _tenantSlugOrName?: string): Promise<Client[]> {
   if (!tenantId) return [];
 
-  try {
-    const { data, error } = await supabase
-      .from('clients')
-      .select('*')
-      .eq('tenant_id', tenantId)
-      .order('created_at', { ascending: false });
+  const { data, error } = await supabase
+    .from('clients')
+    .select('*')
+    .eq('tenant_id', tenantId)
+    .order('created_at', { ascending: false });
 
-    if (!error && data) {
-      return data.map(mapDbClientToAppClient);
-    }
-  } catch (error) {
-    console.warn('Aviso ao buscar clientes do Supabase:', error);
+  if (error) {
+    console.error('Erro ao buscar clientes no Supabase:', error);
+    throw new Error(error.message || 'Erro ao carregar clientes.');
   }
 
-  return [];
+  return (data || []).map(mapDbClientToAppClient);
 }
 
 export async function createClientInSupabase(
@@ -56,37 +55,32 @@ export async function createClientInSupabase(
 ): Promise<Client> {
   const payload = {
     tenant_id: clientData.tenantId,
-    name: clientData.name,
-    phone: clientData.phone,
-    email: clientData.email || null,
+    name: clientData.name.trim(),
+    phone: clientData.phone.trim(),
+    email: clientData.email?.trim() || null,
     notes: clientData.favoriteService || clientData.notes || null,
     status: 'Novo',
   };
 
-  try {
-    const { data, error } = await supabase
-      .from('clients')
-      .insert(payload)
-      .select()
-      .single();
+  const { data, error } = await supabase
+    .from('clients')
+    .insert(payload)
+    .select()
+    .single();
 
-    if (!error && data) {
-      return mapDbClientToAppClient(data);
+  if (error) {
+    if (error.code === '23505') {
+      throw new Error('Já existe um cliente cadastrado com este telefone nesta empresa.');
     }
-  } catch (error) {
-    console.warn('Aviso ao cadastrar cliente no Supabase (usando fallback):', error);
+    console.error('Erro ao cadastrar cliente no Supabase:', error);
+    throw new Error(error.message || 'Não foi possível cadastrar o cliente no banco de dados.');
   }
 
-  return mapDbClientToAppClient({
-    id: `cli-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
-    tenant_id: clientData.tenantId,
-    name: clientData.name,
-    phone: clientData.phone,
-    email: clientData.email,
-    notes: clientData.favoriteService || clientData.notes,
-    status: 'Novo',
-    updated_at: new Date().toISOString(),
-  });
+  if (!data) {
+    throw new Error('O servidor não retornou os dados do cliente cadastrado.');
+  }
+
+  return mapDbClientToAppClient(data);
 }
 
 export async function updateClientInSupabase(
@@ -99,50 +93,39 @@ export async function updateClientInSupabase(
     notes?: string;
   }
 ): Promise<Client> {
-  const payload: any = {
+  const payload: Database['public']['Tables']['clients']['Update'] = {
     updated_at: new Date().toISOString(),
   };
 
-  if (clientData.name !== undefined) payload.name = clientData.name;
-  if (clientData.phone !== undefined) payload.phone = clientData.phone;
-  if (clientData.email !== undefined) payload.email = clientData.email || null;
+  if (clientData.name !== undefined) payload.name = clientData.name.trim();
+  if (clientData.phone !== undefined) payload.phone = clientData.phone.trim();
+  if (clientData.email !== undefined) payload.email = clientData.email.trim() || null;
   if (clientData.status !== undefined) payload.status = clientData.status;
   if (clientData.notes !== undefined) payload.notes = clientData.notes;
 
-  try {
-    const { data, error } = await supabase
-      .from('clients')
-      .update(payload)
-      .eq('id', id)
-      .select()
-      .maybeSingle();
+  const { data, error } = await supabase
+    .from('clients')
+    .update(payload)
+    .eq('id', id)
+    .select()
+    .single();
 
-    if (!error && data) {
-      return mapDbClientToAppClient(data);
-    }
-  } catch (error) {
-    console.warn('Aviso ao atualizar cliente no Supabase:', error);
+  if (error || !data) {
+    console.error('Erro ao atualizar cliente no Supabase:', error);
+    throw new Error(error?.message || 'Não foi possível atualizar o cliente no banco de dados.');
   }
 
-  return mapDbClientToAppClient({
-    id: id,
-    tenant_id: '',
-    name: clientData.name || 'Cliente',
-    phone: clientData.phone || '',
-    email: clientData.email || '',
-    notes: clientData.notes || '',
-    status: clientData.status || 'Ativo',
-    updated_at: new Date().toISOString(),
-  });
+  return mapDbClientToAppClient(data);
 }
 
 export async function deleteClientInSupabase(id: string): Promise<void> {
-  try {
-    await supabase
-      .from('clients')
-      .delete()
-      .eq('id', id);
-  } catch (error) {
-    console.warn('Aviso ao excluir cliente no Supabase:', error);
+  const { error } = await supabase
+    .from('clients')
+    .delete()
+    .eq('id', id);
+
+  if (error) {
+    console.error('Erro ao excluir cliente no Supabase:', error);
+    throw new Error(error.message || 'Não foi possível excluir o cliente no banco de dados.');
   }
 }

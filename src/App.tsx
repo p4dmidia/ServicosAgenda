@@ -192,88 +192,101 @@ function MainLayout({ screen = 'visao-geral', onNavigate }: MainLayoutProps) {
   };
 
   const handleAddAppointment = async (newApt: Appointment) => {
+    if (!activeTenant?.id) {
+      showToast('Nenhuma empresa ativa para salvar o agendamento.');
+      return;
+    }
+
     const tempId = newApt.id || `apt-${Date.now()}`;
-    const aptWithId = { ...newApt, id: tempId, tenantId: activeTenant?.id };
-    
-    // Optimistic local update
+    const aptWithId = { ...newApt, id: tempId, tenantId: activeTenant.id };
+
     setAppointments((prev) => [aptWithId, ...prev]);
-    showToast(`Agendamento de ${newApt.clientName} às ${newApt.time} confirmado!`);
 
-    if (activeTenant?.id) {
-      try {
-        const saved = await createAppointmentInSupabase({
-          ...aptWithId,
-          tenantId: activeTenant.id,
-        });
-        setAppointments((prev) =>
-          prev.map((apt) => (apt.id === tempId ? saved : apt))
-        );
+    try {
+      const saved = await createAppointmentInSupabase({
+        ...aptWithId,
+        tenantId: activeTenant.id,
+      });
+      setAppointments((prev) =>
+        prev.map((apt) => (apt.id === tempId ? saved : apt))
+      );
+      showToast(`Agendamento de ${saved.clientName} às ${saved.time} salvo no banco de dados!`);
 
-        // Disparo automático de WhatsApp via Z-API
-        if (newApt.clientPhone && newApt.clientPhone.replace(/\D/g, '').length >= 8) {
-          const tenantSettings = (activeTenant.settings as any) || {};
-          const zapiConfig = {
-            instanceId: tenantSettings.zapiInstanceId,
-            token: tenantSettings.zapiToken,
-            clientToken: tenantSettings.zapiClientToken,
-          };
+      // Disparo automático de WhatsApp via Z-API
+      if (newApt.clientPhone && newApt.clientPhone.replace(/\D/g, '').length >= 8) {
+        const tenantSettings = (activeTenant.settings as any) || {};
+        const zapiConfig = {
+          instanceId: tenantSettings.zapiInstanceId,
+          token: tenantSettings.zapiToken,
+          clientToken: tenantSettings.zapiClientToken,
+        };
 
-          let dateFormatted = newApt.date || 'Hoje';
-          if (dateFormatted.includes('-')) {
-            const [y, m, d] = dateFormatted.split('-');
-            if (y && m && d) {
-              const dt = new Date(parseInt(y, 10), parseInt(m, 10) - 1, parseInt(d, 10));
-              const weekdays = ['Domingo', 'Segunda-feira', 'Terça-feira', 'Quarta-feira', 'Quinta-feira', 'Sexta-feira', 'Sábado'];
-              const weekday = weekdays[dt.getDay()] || '';
-              dateFormatted = `${d.padStart(2, '0')}/${m.padStart(2, '0')}/${y}${weekday ? ` (${weekday})` : ''}`;
-            }
+        let dateFormatted = newApt.date || 'Hoje';
+        if (dateFormatted.includes('-')) {
+          const [y, m, d] = dateFormatted.split('-');
+          if (y && m && d) {
+            const dt = new Date(parseInt(y, 10), parseInt(m, 10) - 1, parseInt(d, 10));
+            const weekdays = ['Domingo', 'Segunda-feira', 'Terça-feira', 'Quarta-feira', 'Quinta-feira', 'Sexta-feira', 'Sábado'];
+            const weekday = weekdays[dt.getDay()] || '';
+            dateFormatted = `${d.padStart(2, '0')}/${m.padStart(2, '0')}/${y}${weekday ? ` (${weekday})` : ''}`;
           }
-          const msg = `Olá, ${newApt.clientName.split(' ')[0]}! ✨\n\nConfirmamos seu horário na *${activeTenant.name}*:\n💇 Procedimento: *${newApt.service}*\n📅 Data: *${dateFormatted} às ${newApt.time}*\n👤 Profissional: *${newApt.professional}*\n\nQualquer dúvida, estamos à disposição!`;
-
-          sendZapiTextMessage({
-            phone: newApt.clientPhone,
-            message: msg,
-            config: zapiConfig,
-          }).then((res) => {
-            if (res.success) {
-              showToast(`Confirmação enviada via WhatsApp para ${newApt.clientName}!`);
-            } else {
-              console.log('Aviso ao disparar WhatsApp automático:', res.error);
-            }
-          }).catch((err) => {
-            console.warn('Erro ao disparar WhatsApp:', err);
-          });
         }
-      } catch (err) {
-        console.error('Falha ao persistir agendamento no Supabase:', err);
+        const msg = `Olá, ${newApt.clientName.split(' ')[0]}! ✨\n\nConfirmamos seu horário na *${activeTenant.name}*:\n💇 Procedimento: *${newApt.service}*\n📅 Data: *${dateFormatted} às ${newApt.time}*\n👤 Profissional: *${newApt.professional}*\n\nQualquer dúvida, estamos à disposição!`;
+
+        sendZapiTextMessage({
+          phone: newApt.clientPhone,
+          message: msg,
+          config: zapiConfig,
+        }).then((res) => {
+          if (res.success) {
+            showToast(`Confirmação enviada via WhatsApp para ${newApt.clientName}!`);
+          }
+        }).catch(() => {});
       }
+    } catch (err: any) {
+      setAppointments((prev) => prev.filter((apt) => apt.id !== tempId));
+      console.error('Falha ao persistir agendamento no Supabase:', err);
+      showToast(err?.message || 'Erro ao salvar agendamento no banco de dados.');
     }
   };
 
   const handleUpdateAppointmentStatus = async (id: string, newStatus: AppointmentStatus) => {
+    const previous = appointments.find((apt) => apt.id === id)?.status;
     setAppointments((prev) =>
       prev.map((apt) => (apt.id === id ? { ...apt, status: newStatus } : apt))
     );
-    showToast(`Status atualizado para: ${newStatus}`);
 
     try {
       await updateAppointmentStatusInSupabase(id, newStatus);
-    } catch (err) {
+      showToast(`Status atualizado para: ${newStatus}`);
+    } catch (err: any) {
+      if (previous) {
+        setAppointments((prev) =>
+          prev.map((apt) => (apt.id === id ? { ...apt, status: previous } : apt))
+        );
+      }
       console.error('Falha ao atualizar status no Supabase:', err);
+      showToast(err?.message || 'Erro ao atualizar status no banco de dados.');
     }
   };
 
   const handleAddClient = async (newClientData: { name: string; phone: string; email: string; favoriteService: string }) => {
+    if (!activeTenant?.id) {
+      showToast('Nenhuma empresa ativa para cadastrar cliente.');
+      return;
+    }
+
     const tempId = `client-${Date.now()}`;
     const newClient: Client = {
       id: tempId,
-      tenantId: activeTenant?.id,
+      tenantId: activeTenant.id,
       name: newClientData.name,
       phone: newClientData.phone,
       email: newClientData.email,
       favoriteService: newClientData.favoriteService,
       initials: newClientData.name
         .split(' ')
+        .filter(Boolean)
         .map((n) => n[0])
         .slice(0, 2)
         .join('')
@@ -283,45 +296,44 @@ function MainLayout({ screen = 'visao-geral', onNavigate }: MainLayoutProps) {
       status: 'Novo',
     };
     setClients((prev) => [newClient, ...prev]);
-    showToast(`Cliente ${newClient.name} cadastrado com sucesso!`);
 
-    if (activeTenant?.id) {
-      try {
-        const saved = await createClientInSupabase({
-          tenantId: activeTenant.id,
-          name: newClientData.name,
+    try {
+      const saved = await createClientInSupabase({
+        tenantId: activeTenant.id,
+        name: newClientData.name,
+        phone: newClientData.phone,
+        email: newClientData.email,
+        favoriteService: newClientData.favoriteService,
+      });
+      setClients((prev) =>
+        prev.map((c) => (c.id === tempId ? saved : c))
+      );
+      showToast(`Cliente ${saved.name} cadastrado com sucesso!`);
+
+      if (newClientData.phone && newClientData.phone.replace(/\D/g, '').length >= 8) {
+        const tenantSettings = (activeTenant.settings as any) || {};
+        const zapiConfig = {
+          instanceId: tenantSettings.zapiInstanceId,
+          token: tenantSettings.zapiToken,
+          clientToken: tenantSettings.zapiClientToken,
+        };
+        const portalUrl = `${window.location.origin}/portal/${activeTenant.slug}`;
+        const welcomeMsg = `Olá, ${newClientData.name.split(' ')[0]}! ✨\n\nSeja muito bem-vindo(a) à *${activeTenant.name}*!\n\nSeu cadastro foi realizado com sucesso. Você pode acompanhar seus agendamentos, cupons e benefícios através do nosso Portal exclusivo:\n🔗 ${portalUrl}\n\nFicamos à disposição!`;
+
+        sendZapiTextMessage({
           phone: newClientData.phone,
-          email: newClientData.email,
-          favoriteService: newClientData.favoriteService,
-        });
-        setClients((prev) =>
-          prev.map((c) => (c.id === tempId ? saved : c))
-        );
-
-        // Disparo de boas-vindas no WhatsApp do novo cliente
-        if (newClientData.phone && newClientData.phone.replace(/\D/g, '').length >= 8) {
-          const tenantSettings = (activeTenant.settings as any) || {};
-          const zapiConfig = {
-            instanceId: tenantSettings.zapiInstanceId,
-            token: tenantSettings.zapiToken,
-            clientToken: tenantSettings.zapiClientToken,
-          };
-          const portalUrl = `${window.location.origin}/portal/${activeTenant.slug}`;
-          const welcomeMsg = `Olá, ${newClientData.name.split(' ')[0]}! ✨\n\nSeja muito bem-vindo(a) à *${activeTenant.name}*!\n\nSeu cadastro foi realizado com sucesso. Você pode acompanhar seus agendamentos, cupons e benefícios através do nosso Portal exclusivo:\n🔗 ${portalUrl}\n\nFicamos à disposição!`;
-
-          sendZapiTextMessage({
-            phone: newClientData.phone,
-            message: welcomeMsg,
-            config: zapiConfig,
-          }).then((res) => {
-            if (res.success) {
-              showToast(`Boas-vindas enviadas no WhatsApp de ${newClientData.name}!`);
-            }
-          }).catch(() => {});
-        }
-      } catch (err) {
-        console.error('Falha ao salvar cliente no Supabase:', err);
+          message: welcomeMsg,
+          config: zapiConfig,
+        }).then((res) => {
+          if (res.success) {
+            showToast(`Boas-vindas enviadas no WhatsApp de ${newClientData.name}!`);
+          }
+        }).catch(() => {});
       }
+    } catch (err: any) {
+      setClients((prev) => prev.filter((c) => c.id !== tempId));
+      console.error('Falha ao salvar cliente no Supabase:', err);
+      showToast(err?.message || 'Erro ao salvar cliente no banco de dados.');
     }
   };
 
@@ -330,9 +342,9 @@ function MainLayout({ screen = 'visao-geral', onNavigate }: MainLayoutProps) {
       await deleteClientInSupabase(id);
       setClients((prev) => prev.filter((c) => c.id !== id));
       showToast('Cliente excluído com sucesso!');
-    } catch (err) {
-      console.warn('Erro ao excluir cliente:', err);
-      showToast('Erro ao excluir cliente.');
+    } catch (err: any) {
+      console.error('Erro ao excluir cliente:', err);
+      showToast(err?.message || 'Erro ao excluir cliente no banco de dados.');
     }
   };
 
@@ -340,13 +352,6 @@ function MainLayout({ screen = 'visao-geral', onNavigate }: MainLayoutProps) {
     if (!activeTenant?.id) return;
     const created = await createProfessionalInSupabase(activeTenant.id, prof);
     setProfessionals((prev) => [...prev, created]);
-    if (activeTenant.slug) {
-      try {
-        const key = `saas_profs_tenant-${activeTenant.slug.toLowerCase()}`;
-        const existing = JSON.parse(localStorage.getItem(key) || '[]');
-        localStorage.setItem(key, JSON.stringify([...existing, created]));
-      } catch (e) {}
-    }
   };
 
   const handleUpdateProfessional = async (id: string, prof: { name?: string; role?: string; phone?: string; email?: string; colorClass?: string; photo?: string }) => {
@@ -363,13 +368,6 @@ function MainLayout({ screen = 'visao-geral', onNavigate }: MainLayoutProps) {
     if (!activeTenant?.id) return;
     const created = await createServiceInSupabase(activeTenant.id, service);
     setServices((prev) => [...prev, created]);
-    if (activeTenant.slug) {
-      try {
-        const key = `saas_services_tenant-${activeTenant.slug.toLowerCase()}`;
-        const existing = JSON.parse(localStorage.getItem(key) || '[]');
-        localStorage.setItem(key, JSON.stringify([...existing, created]));
-      } catch (e) {}
-    }
   };
 
   const handleUpdateService = async (id: string, service: Partial<Omit<ServiceItem, 'id' | 'tenantId'>>) => {
@@ -407,6 +405,15 @@ function MainLayout({ screen = 'visao-geral', onNavigate }: MainLayoutProps) {
         {/* Top Header */}
         <Header
           currentScreen={currentScreen}
+          notifications={appointments
+            .filter((a) => a.status === 'AGUARDANDO CONFIRMAÇÃO' || a.status === 'AGENDADO')
+            .slice(0, 5)
+            .map((a) => ({
+              id: a.id,
+              title: `${a.status === 'AGUARDANDO CONFIRMAÇÃO' ? 'Aguardando confirmação' : 'Novo agendamento'}`,
+              desc: `${a.clientName} — ${a.service} (${a.date || 'Hoje'} às ${a.time})`,
+              time: a.time,
+            }))}
           onToggleMobileMenu={() => setIsMobileMenuOpen(!isMobileMenuOpen)}
           onOpenMobileMenu={() => setIsMobileMenuOpen(!isMobileMenuOpen)}
           onOpenCommandPalette={() => setIsCommandPaletteOpen(true)}
@@ -482,7 +489,9 @@ function MainLayout({ screen = 'visao-geral', onNavigate }: MainLayoutProps) {
               services={services}
               professionals={professionals}
               clients={clients}
-              onAddAppointment={handleAddAppointment}
+              onAddAppointment={(savedApt) =>
+                setAppointments((prev) => [savedApt, ...prev.filter((a) => a.id !== savedApt.id)])
+              }
               onNavigate={(s) => handleScreenChange(s)}
               onTriggerToast={showToast}
             />
@@ -547,7 +556,6 @@ function MainLayout({ screen = 'visao-geral', onNavigate }: MainLayoutProps) {
           {currentScreen === 'agente-ia' && (
             <ChatbotFlowView
               onTriggerToast={showToast}
-              onAddAppointment={handleAddAppointment}
             />
           )}
 

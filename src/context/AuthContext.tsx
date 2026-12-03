@@ -99,10 +99,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         emailToCheck = userData?.user?.email;
       }
 
-      // Process super_admins
-      const isAdmin = (!superAdminRes.error && !!superAdminRes.data) ||
-        (emailToCheck?.toLowerCase() === 'admin@servicosagenda.com') ||
-        (emailToCheck?.toLowerCase() === 'admin@admin.com');
+      // Process super_admins — confia exclusivamente na tabela public.super_admins do banco
+      const isAdmin = !superAdminRes.error && Boolean(superAdminRes.data);
       setIsSuperAdmin(isAdmin);
 
       // Process tenant_members

@@ -1,135 +1,9 @@
 import { supabase } from '../lib/supabase';
 import { ProductItem, StockMovement } from '../types';
-
-export const BARBERSHOP_STOCK_DEFAULT: Array<Omit<ProductItem, 'id' | 'lastRestocked'>> = [
-  {
-    sku: 'SKU-POM-MAT',
-    name: 'Pomada Modeladora Efeito Matte 80g',
-    category: 'Pomadas & Ceras',
-    costPrice: 22.0,
-    salePrice: 65.0,
-    stockQuantity: 3,
-    minStockAlert: 8,
-    unit: 'un',
-    supplier: 'Barber Premium Co.',
-  },
-  {
-    sku: 'SKU-SHP-BAR',
-    name: 'Shampoo & Balm para Barba 200ml',
-    category: 'Home Care',
-    costPrice: 28.0,
-    salePrice: 75.0,
-    stockQuantity: 15,
-    minStockAlert: 5,
-    unit: 'un',
-    supplier: 'Barber Premium Co.',
-  },
-  {
-    sku: 'SKU-OIL-BAR',
-    name: 'Óleo Hidratante para Barba 30ml',
-    category: 'Home Care',
-    costPrice: 18.0,
-    salePrice: 55.0,
-    stockQuantity: 10,
-    minStockAlert: 4,
-    unit: 'un',
-    supplier: 'Beard Brothers Labs',
-  },
-  {
-    sku: 'SKU-LAM-PLA',
-    name: 'Caixa Lâminas de Barbear Platinum (100un)',
-    category: 'Insumos Clínicos',
-    costPrice: 35.0,
-    salePrice: 35.0,
-    stockQuantity: 2,
-    minStockAlert: 5,
-    unit: 'kit',
-    supplier: 'Distribuidora Central Barber',
-  },
-  {
-    sku: 'SKU-LOC-POS',
-    name: 'Loção Pós-Barba Refrescante Mentolada 150ml',
-    category: 'Pomadas & Ceras',
-    costPrice: 20.0,
-    salePrice: 50.0,
-    stockQuantity: 12,
-    minStockAlert: 6,
-    unit: 'un',
-    supplier: 'Barber Premium Co.',
-  },
-  {
-    sku: 'SKU-TOA-DES',
-    name: 'Toalhas Descartáveis Barboterapia (50un)',
-    category: 'Insumos Clínicos',
-    costPrice: 29.0,
-    salePrice: 29.0,
-    stockQuantity: 4,
-    minStockAlert: 6,
-    unit: 'kit',
-    supplier: 'Higiene & Cia',
-  },
-];
-
-export const CLINIC_STOCK_DEFAULT: Array<Omit<ProductItem, 'id' | 'lastRestocked'>> = [
-  {
-    sku: 'SKU-BTX-100',
-    name: 'Toxina Botulínica 100U (Frasco)',
-    category: 'Insumos Clínicos',
-    costPrice: 420.0,
-    salePrice: 1100.0,
-    stockQuantity: 4,
-    minStockAlert: 5,
-    unit: 'un',
-    supplier: 'Allergan Farmacêutica',
-  },
-  {
-    sku: 'SKU-ACD-HIA',
-    name: 'Ácido Hialurônico 1ml Reticulado',
-    category: 'Insumos Clínicos',
-    costPrice: 280.0,
-    salePrice: 850.0,
-    stockQuantity: 12,
-    minStockAlert: 6,
-    unit: 'un',
-    supplier: 'Galderma Brasil',
-  },
-  {
-    sku: 'SKU-SER-VITC',
-    name: 'Sérum Facial Vitamina C 15% 30ml',
-    category: 'Home Care',
-    costPrice: 45.0,
-    salePrice: 130.0,
-    stockQuantity: 2,
-    minStockAlert: 6,
-    unit: 'un',
-    supplier: 'Dermocosméticos Vita',
-  },
-  {
-    sku: 'SKU-LUV-NIT',
-    name: 'Caixa Luvas Nitrílicas Pretas Tam M (100un)',
-    category: 'Insumos Clínicos',
-    costPrice: 38.0,
-    salePrice: 38.0,
-    stockQuantity: 18,
-    minStockAlert: 8,
-    unit: 'kit',
-    supplier: 'Dental Cremer',
-  },
-  {
-    sku: 'SKU-ANE-TOP',
-    name: 'Anestésico Tópico Dermocosmético 30g',
-    category: 'Insumos Clínicos',
-    costPrice: 65.0,
-    salePrice: 65.0,
-    stockQuantity: 3,
-    minStockAlert: 5,
-    unit: 'un',
-    supplier: 'Farmácia Magistral',
-  },
-];
+import { Database } from '../types/database.types';
 
 function formatDate(dateString?: string): string {
-  if (!dateString) return 'Hoje, 10:00';
+  if (!dateString) return 'Hoje';
   try {
     const d = new Date(dateString);
     if (isNaN(d.getTime())) return dateString;
@@ -168,7 +42,7 @@ export function mapDbMovementToAppMovement(row: any): StockMovement {
   return {
     id: row.id,
     productId: row.product_id,
-    productName: productName,
+    productName,
     type: row.type as StockMovement['type'],
     quantity: Number(row.quantity) || 0,
     unitCost: Number(row.unit_cost) || 0,
@@ -178,197 +52,31 @@ export function mapDbMovementToAppMovement(row: any): StockMovement {
   };
 }
 
-// LocalStorage Helper
-function getLocalProducts(tenantId: string): ProductItem[] | null {
-  try {
-    const data = localStorage.getItem(`saas_stock_products_${tenantId}`);
-    return data ? JSON.parse(data) : null;
-  } catch {
-    return null;
-  }
-}
-
-function saveLocalProducts(tenantId: string, products: ProductItem[]): void {
-  try {
-    localStorage.setItem(`saas_stock_products_${tenantId}`, JSON.stringify(products));
-  } catch {}
-}
-
-function getLocalMovements(tenantId: string): StockMovement[] | null {
-  try {
-    const data = localStorage.getItem(`saas_stock_movements_${tenantId}`);
-    return data ? JSON.parse(data) : null;
-  } catch {
-    return null;
-  }
-}
-
-function saveLocalMovements(tenantId: string, movements: StockMovement[]): void {
-  try {
-    localStorage.setItem(`saas_stock_movements_${tenantId}`, JSON.stringify(movements));
-  } catch {}
-}
-
 /**
- * Fetches all stock products for a tenant from Supabase.
+ * Fetches all real stock products for a tenant from Supabase (no mock/localStorage fallback).
  */
 export async function fetchStockProductsFromSupabase(
   tenantId: string,
-  segmentType?: string
+  _segmentType?: string
 ): Promise<ProductItem[]> {
-  try {
-    const { data, error } = await supabase
-      .from('stock_products')
-      .select('*')
-      .eq('tenant_id', tenantId)
-      .order('name', { ascending: true });
+  if (!tenantId) return [];
 
-    if (!error && data && data.length > 0) {
-      const prods = data.map(mapDbProductToAppProduct);
-      saveLocalProducts(tenantId, prods);
-      return prods;
-    }
+  const { data, error } = await supabase
+    .from('stock_products')
+    .select('*')
+    .eq('tenant_id', tenantId)
+    .order('name', { ascending: true });
 
-    // If empty in Supabase, try seeding
-    if (!error && (!data || data.length === 0)) {
-      return await seedInitialTenantStock(tenantId, segmentType);
-    }
-  } catch (err) {
-    console.warn('Supabase query error for stock_products:', err);
+  if (error) {
+    console.error('Erro ao buscar stock_products no Supabase:', error);
+    throw new Error(error.message || 'Erro ao carregar produtos do estoque.');
   }
 
-  // Fallback to localStorage or defaults
-  const local = getLocalProducts(tenantId);
-  if (local && local.length > 0) {
-    return local;
-  }
-
-  const isBarber = segmentType?.toLowerCase().includes('barbearia');
-  const defaults = isBarber ? BARBERSHOP_STOCK_DEFAULT : CLINIC_STOCK_DEFAULT;
-  const initial = defaults.map((item, index) => ({
-    ...item,
-    id: `prod-${tenantId}-${index + 1}`,
-    lastRestocked: 'Hoje, 09:30',
-  }));
-  saveLocalProducts(tenantId, initial);
-  return initial;
+  return (data || []).map(mapDbProductToAppProduct);
 }
 
 /**
- * Seed initial stock products in Supabase for a tenant
- */
-export async function seedInitialTenantStock(
-  tenantId: string,
-  segmentType?: string
-): Promise<ProductItem[]> {
-  const isBarber = segmentType?.toLowerCase().includes('barbearia');
-  const defaults = isBarber ? BARBERSHOP_STOCK_DEFAULT : CLINIC_STOCK_DEFAULT;
-
-  const insertPayload = defaults.map((item) => ({
-    tenant_id: tenantId,
-    sku: item.sku,
-    name: item.name,
-    category: item.category,
-    cost_price: item.costPrice,
-    sale_price: item.salePrice,
-    stock_quantity: item.stockQuantity,
-    min_stock_alert: item.minStockAlert,
-    unit: item.unit,
-    supplier: item.supplier || null,
-  }));
-
-  try {
-    const { data, error } = await supabase
-      .from('stock_products')
-      .insert(insertPayload)
-      .select();
-
-    if (!error && data && data.length > 0) {
-      const seeded = data.map(mapDbProductToAppProduct);
-      saveLocalProducts(tenantId, seeded);
-
-      // Seed initial movements
-      await seedInitialMovements(tenantId, seeded);
-      return seeded;
-    }
-  } catch (err) {
-    console.warn('Error inserting seed products in Supabase:', err);
-  }
-
-  const fallback = defaults.map((item, index) => ({
-    ...item,
-    id: `seed-prod-${index + 1}`,
-    lastRestocked: 'Hoje, 09:30',
-  }));
-  saveLocalProducts(tenantId, fallback);
-  await seedInitialMovements(tenantId, fallback);
-  return fallback;
-}
-
-/**
- * Helper to generate initial baseline stock movements
- */
-async function seedInitialMovements(tenantId: string, products: ProductItem[]): Promise<StockMovement[]> {
-  if (!products || products.length === 0) return [];
-  const p1 = products[0];
-  const p2 = products[1] || products[0];
-  const p3 = products[2] || products[0];
-
-  const initialMoves: StockMovement[] = [
-    {
-      id: `mov-${Date.now()}-1`,
-      productId: p1.id,
-      productName: p1.name,
-      type: 'SAIDA_USO_INTERNO',
-      quantity: 1,
-      unitCost: p1.costPrice,
-      reason: 'Uso no atendimento de rotina',
-      date: 'Hoje, 10:20',
-      operator: 'Barbeiro / Especialista',
-    },
-    {
-      id: `mov-${Date.now()}-2`,
-      productId: p2.id,
-      productName: p2.name,
-      type: 'SAIDA_VENDA',
-      quantity: 1,
-      unitCost: p2.costPrice,
-      reason: 'Venda direta no balcão',
-      date: 'Ontem, 17:30',
-      operator: 'Balcão Recepção',
-    },
-    {
-      id: `mov-${Date.now()}-3`,
-      productId: p3.id,
-      productName: p3.name,
-      type: 'ENTRADA',
-      quantity: 5,
-      unitCost: p3.costPrice,
-      reason: 'Reposição de estoque semanal (NF-e)',
-      date: 'Esta semana',
-      operator: 'Gerência Operacional',
-    },
-  ];
-
-  try {
-    const dbPayload = initialMoves.map((m) => ({
-      tenant_id: tenantId,
-      product_id: m.productId.startsWith('prod-') || m.productId.startsWith('seed-') ? products[0].id : m.productId,
-      type: m.type,
-      quantity: m.quantity,
-      unit_cost: m.unitCost,
-      reason: m.reason,
-      operator_name: m.operator,
-    }));
-    await supabase.from('stock_movements').insert(dbPayload);
-  } catch {}
-
-  saveLocalMovements(tenantId, initialMoves);
-  return initialMoves;
-}
-
-/**
- * Creates a new product in Supabase and local cache.
+ * Creates a new product directly in Supabase.
  */
 export async function createStockProductInSupabase(
   tenantId: string,
@@ -386,66 +94,40 @@ export async function createStockProductInSupabase(
 ): Promise<ProductItem> {
   const payload = {
     tenant_id: tenantId,
-    sku: product.sku || `SKU-${Math.floor(1000 + Math.random() * 9000)}`,
-    name: product.name,
+    sku: product.sku?.trim() || `SKU-${Math.floor(1000 + Math.random() * 9000)}`,
+    name: product.name.trim(),
     category: product.category,
-    cost_price: product.costPrice,
-    sale_price: product.salePrice,
-    stock_quantity: product.stockQuantity,
-    min_stock_alert: product.minStockAlert,
-    unit: product.unit,
-    supplier: product.supplier || null,
+    cost_price: Number(product.costPrice) || 0,
+    sale_price: Number(product.salePrice) || 0,
+    stock_quantity: Number(product.stockQuantity) || 0,
+    min_stock_alert: Number(product.minStockAlert) || 5,
+    unit: product.unit || 'un',
+    supplier: product.supplier?.trim() || null,
   };
 
-  let createdProduct: ProductItem;
+  const { data, error } = await supabase
+    .from('stock_products')
+    .insert(payload)
+    .select()
+    .single();
 
-  try {
-    const { data, error } = await supabase
-      .from('stock_products')
-      .insert(payload)
-      .select()
-      .single();
-
-    if (!error && data) {
-      createdProduct = mapDbProductToAppProduct(data);
-    } else {
-      throw error || new Error('Falha ao inserir no banco');
-    }
-  } catch (err) {
-    console.warn('Usando fallback local para criação do produto:', err);
-    createdProduct = {
-      id: `prod-${Date.now()}`,
-      sku: payload.sku,
-      name: payload.name,
-      category: payload.category as any,
-      costPrice: payload.cost_price,
-      salePrice: payload.sale_price,
-      stockQuantity: payload.stock_quantity,
-      minStockAlert: payload.min_stock_alert,
-      unit: payload.unit as any,
-      supplier: payload.supplier || undefined,
-      lastRestocked: 'Hoje, Agora',
-    };
+  if (error || !data) {
+    console.error('Erro ao cadastrar produto no Supabase:', error);
+    throw new Error(error?.message || 'Não foi possível salvar o produto no banco de dados.');
   }
 
-  // Update local storage cache
-  const local = getLocalProducts(tenantId) || [];
-  saveLocalProducts(tenantId, [createdProduct, ...local]);
+  const createdProduct = mapDbProductToAppProduct(data);
 
-  // If initial stock quantity > 0, register initial entry movement
-  if (product.stockQuantity > 0) {
-    try {
-      await recordStockMovementInSupabase(tenantId, {
-        productId: createdProduct.id,
-        productName: createdProduct.name,
-        type: 'ENTRADA',
-        quantity: product.stockQuantity,
-        unitCost: product.costPrice,
-        reason: 'Saldo inicial de estoque ao cadastrar',
-        operatorName: 'Cadastro Inicial',
-        currentStock: 0,
-      });
-    } catch {}
+  if (payload.stock_quantity > 0) {
+    await supabase.from('stock_movements').insert({
+      tenant_id: tenantId,
+      product_id: createdProduct.id,
+      type: 'ENTRADA',
+      quantity: payload.stock_quantity,
+      unit_cost: payload.cost_price,
+      reason: 'Saldo inicial de estoque ao cadastrar',
+      operator_name: 'Cadastro Inicial',
+    });
   }
 
   return createdProduct;
@@ -459,81 +141,69 @@ export async function updateStockProductInSupabase(
   tenantId: string,
   updates: Partial<ProductItem>
 ): Promise<void> {
-  const dbUpdates: any = {
+  const dbUpdates: Database['public']['Tables']['stock_products']['Update'] = {
     updated_at: new Date().toISOString(),
   };
 
   if (updates.sku !== undefined) dbUpdates.sku = updates.sku;
-  if (updates.name !== undefined) dbUpdates.name = updates.name;
+  if (updates.name !== undefined) dbUpdates.name = updates.name.trim();
   if (updates.category !== undefined) dbUpdates.category = updates.category;
-  if (updates.costPrice !== undefined) dbUpdates.cost_price = updates.costPrice;
-  if (updates.salePrice !== undefined) dbUpdates.sale_price = updates.salePrice;
-  if (updates.stockQuantity !== undefined) dbUpdates.stock_quantity = updates.stockQuantity;
-  if (updates.minStockAlert !== undefined) dbUpdates.min_stock_alert = updates.minStockAlert;
+  if (updates.costPrice !== undefined) dbUpdates.cost_price = Number(updates.costPrice) || 0;
+  if (updates.salePrice !== undefined) dbUpdates.sale_price = Number(updates.salePrice) || 0;
+  if (updates.stockQuantity !== undefined) dbUpdates.stock_quantity = Number(updates.stockQuantity) || 0;
+  if (updates.minStockAlert !== undefined) dbUpdates.min_stock_alert = Number(updates.minStockAlert) || 5;
   if (updates.unit !== undefined) dbUpdates.unit = updates.unit;
-  if (updates.supplier !== undefined) dbUpdates.supplier = updates.supplier;
+  if (updates.supplier !== undefined) dbUpdates.supplier = updates.supplier || null;
 
-  try {
-    await supabase.from('stock_products').update(dbUpdates).eq('id', id);
-  } catch (err) {
-    console.warn('Erro ao atualizar produto no Supabase:', err);
+  const { error } = await supabase
+    .from('stock_products')
+    .update(dbUpdates)
+    .eq('id', id)
+    .eq('tenant_id', tenantId);
+
+  if (error) {
+    console.error('Erro ao atualizar produto no Supabase:', error);
+    throw new Error(error.message || 'Não foi possível atualizar o produto no banco de dados.');
   }
-
-  // Update local cache
-  const local = getLocalProducts(tenantId) || [];
-  const updated = local.map((p) => (p.id === id ? { ...p, ...updates } : p));
-  saveLocalProducts(tenantId, updated);
 }
 
 /**
- * Deletes a stock product from Supabase and local cache.
+ * Deletes a stock product from Supabase.
  */
 export async function deleteStockProductInSupabase(id: string, tenantId: string): Promise<void> {
-  try {
-    await supabase.from('stock_products').delete().eq('id', id);
-  } catch (err) {
-    console.warn('Erro ao deletar produto no Supabase:', err);
-  }
+  const { error } = await supabase
+    .from('stock_products')
+    .delete()
+    .eq('id', id)
+    .eq('tenant_id', tenantId);
 
-  const local = getLocalProducts(tenantId) || [];
-  saveLocalProducts(tenantId, local.filter((p) => p.id !== id));
+  if (error) {
+    console.error('Erro ao excluir produto no Supabase:', error);
+    throw new Error(error.message || 'Não foi possível excluir o produto do banco de dados.');
+  }
 }
 
 /**
- * Fetches stock movements from Supabase.
+ * Fetches real stock movements from Supabase.
  */
 export async function fetchStockMovementsFromSupabase(
   tenantId: string,
-  existingProducts: ProductItem[] = []
+  _existingProducts: ProductItem[] = []
 ): Promise<StockMovement[]> {
-  try {
-    const { data, error } = await supabase
-      .from('stock_movements')
-      .select('*, stock_products(name)')
-      .eq('tenant_id', tenantId)
-      .order('created_at', { ascending: false });
+  if (!tenantId) return [];
 
-    if (!error && data && data.length > 0) {
-      const movs = data.map(mapDbMovementToAppMovement);
-      saveLocalMovements(tenantId, movs);
-      return movs;
-    }
-  } catch (err) {
-    console.warn('Supabase movements fetch error:', err);
+  const { data, error } = await supabase
+    .from('stock_movements')
+    .select('*, stock_products(name)')
+    .eq('tenant_id', tenantId)
+    .order('created_at', { ascending: false });
+
+  if (error) {
+    console.error('Erro ao buscar stock_movements no Supabase:', error);
+    throw new Error(error.message || 'Erro ao carregar movimentações de estoque.');
   }
 
-  // Check local cache
-  const local = getLocalMovements(tenantId);
-  if (local && local.length > 0) {
-    return local;
-  }
-
-  // Auto-seed movements if empty
-  if (existingProducts.length > 0) {
-    return await seedInitialMovements(tenantId, existingProducts);
-  }
-
-  return [];
+  return (data || []).map(mapDbMovementToAppMovement);
 }
 
 /**
@@ -556,60 +226,38 @@ export async function recordStockMovementInSupabase(
   const delta = isExit ? -params.quantity : params.quantity;
   const newStock = Math.max(0, params.currentStock + delta);
 
-  let newMovement: StockMovement;
-
-  try {
-    const { data: movData, error: movError } = await supabase
-      .from('stock_movements')
-      .insert({
-        tenant_id: tenantId,
-        product_id: params.productId,
-        type: params.type,
-        quantity: params.quantity,
-        unit_cost: params.unitCost,
-        reason: params.reason || (isExit ? 'Saída de estoque' : 'Entrada de estoque'),
-        operator_name: params.operatorName || 'Operador',
-      })
-      .select('*, stock_products(name)')
-      .single();
-
-    if (!movError && movData) {
-      newMovement = mapDbMovementToAppMovement(movData);
-    } else {
-      throw movError || new Error('Erro ao registrar');
-    }
-
-    await supabase
-      .from('stock_products')
-      .update({
-        stock_quantity: newStock,
-        updated_at: new Date().toISOString(),
-      })
-      .eq('id', params.productId);
-  } catch (err) {
-    console.warn('Usando fallback local para movimentação de estoque:', err);
-    newMovement = {
-      id: `mov-${Date.now()}`,
-      productId: params.productId,
-      productName: params.productName,
+  const { data: movData, error: movError } = await supabase
+    .from('stock_movements')
+    .insert({
+      tenant_id: tenantId,
+      product_id: params.productId,
       type: params.type,
       quantity: params.quantity,
-      unitCost: params.unitCost,
-      reason: params.reason || (isExit ? 'Saída de estoque' : 'Entrada de reposição'),
-      date: 'Agora',
-      operator: params.operatorName || 'Operador',
-    };
+      unit_cost: params.unitCost,
+      reason: params.reason || (isExit ? 'Saída de estoque' : 'Entrada de estoque'),
+      operator_name: params.operatorName || 'Operador',
+    })
+    .select('*, stock_products(name)')
+    .single();
+
+  if (movError || !movData) {
+    console.error('Erro ao registrar movimentação de estoque:', movError);
+    throw new Error(movError?.message || 'Não foi possível registrar a movimentação de estoque.');
   }
 
-  // Update local storage caches
-  const localMovs = getLocalMovements(tenantId) || [];
-  saveLocalMovements(tenantId, [newMovement, ...localMovs]);
+  const { error: updError } = await supabase
+    .from('stock_products')
+    .update({
+      stock_quantity: newStock,
+      updated_at: new Date().toISOString(),
+    })
+    .eq('id', params.productId)
+    .eq('tenant_id', tenantId);
 
-  const localProds = getLocalProducts(tenantId) || [];
-  const updatedProds = localProds.map((p) =>
-    p.id === params.productId ? { ...p, stockQuantity: newStock, lastRestocked: 'Hoje, Agora' } : p
-  );
-  saveLocalProducts(tenantId, updatedProds);
+  if (updError) {
+    console.error('Erro ao atualizar saldo do produto:', updError);
+    throw new Error(updError.message || 'Movimentação registrada, mas houve erro ao atualizar o saldo.');
+  }
 
-  return newMovement;
+  return mapDbMovementToAppMovement(movData);
 }

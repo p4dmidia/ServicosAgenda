@@ -149,6 +149,10 @@ export const FinanceiroView: React.FC<FinanceiroViewProps> = ({
       onTriggerToast('Preencha a descrição e o valor da transação.');
       return;
     }
+    if (!activeTenant?.id) {
+      onTriggerToast('Nenhuma empresa ativa para registrar o lançamento.');
+      return;
+    }
 
     const tempId = `tx-${Date.now()}`;
     const amountNum = parseFloat(newTx.value.replace(',', '.')) || 0;
@@ -167,35 +171,34 @@ export const FinanceiroView: React.FC<FinanceiroViewProps> = ({
     };
 
     setManualTransactions((prev) => [createdTx, ...prev]);
-    setIsNewTxModalOpen(false);
-    onTriggerToast(`Lançamento de ${newTx.type === 'receita' ? 'Receita' : 'Despesa'} registrado com sucesso!`);
 
-    if (activeTenant?.id) {
-      try {
-        const saved = await createFinancialTransaction(activeTenant.id, {
-          description: newTx.clientOrBeneficiary,
-          amount: amountNum,
-          type: newTx.type,
-          category: categoryStr,
-          payment_method: newTx.method,
-          status: 'PAGO',
-        });
-        setManualTransactions((prev) =>
-          prev.map((t) => (t.id === tempId ? { ...t, id: saved.id } : t))
-        );
-      } catch (err) {
-        console.warn('Aviso ao salvar financeiro no Supabase:', err);
-      }
+    try {
+      const saved = await createFinancialTransaction(activeTenant.id, {
+        description: newTx.clientOrBeneficiary,
+        amount: amountNum,
+        type: newTx.type,
+        category: categoryStr,
+        payment_method: newTx.method,
+        status: 'PAGO',
+      });
+      setManualTransactions((prev) =>
+        prev.map((t) => (t.id === tempId ? { ...t, id: saved.id } : t))
+      );
+      setIsNewTxModalOpen(false);
+      onTriggerToast(`Lançamento de ${newTx.type === 'receita' ? 'Receita' : 'Despesa'} salvo no banco de dados!`);
+      setNewTx({
+        type: 'receita',
+        clientOrBeneficiary: '',
+        serviceOrCategory: '',
+        professional: professionals[0]?.name || 'Geral',
+        method: 'PIX',
+        value: '',
+      });
+    } catch (err: any) {
+      setManualTransactions((prev) => prev.filter((t) => t.id !== tempId));
+      console.error('Erro ao salvar lançamento financeiro no Supabase:', err);
+      onTriggerToast(err?.message || 'Erro ao salvar lançamento financeiro no banco de dados.');
     }
-
-    setNewTx({
-      type: 'receita',
-      clientOrBeneficiary: '',
-      serviceOrCategory: '',
-      professional: professionals[0]?.name || 'Geral',
-      method: 'PIX',
-      value: '',
-    });
   };
 
   const handlePayCommission = (profId: string, profName: string) => {

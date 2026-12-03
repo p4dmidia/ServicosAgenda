@@ -9,6 +9,14 @@ import {
   disconnectZapi,
   autoConfigureTenantWebhook,
 } from '../services/zapiService';
+import {
+  WhatsappTriggerItem,
+  WhatsappLogItem,
+  fetchWhatsappTriggersFromSupabase,
+  upsertWhatsappTriggerInSupabase,
+  fetchWhatsappLogsFromSupabase,
+  createWhatsappLogInSupabase,
+} from '../services/whatsappAutomationService';
 
 interface WhatsAppViewProps {
   clients?: Client[];
@@ -88,8 +96,8 @@ export const WhatsAppView: React.FC<WhatsAppViewProps> = ({
   );
   const [isSendingBroadcast, setIsSendingBroadcast] = useState(false);
 
-  // Active Triggers with Dynamic Templates
-  const [triggers, setTriggers] = useState<AutoTrigger[]>([
+  // Default triggers template builder
+  const buildDefaultTriggers = (): WhatsappTriggerItem[] => [
     {
       id: 'trig-confirm',
       title: 'Confirmação Imediata de Agendamento',
@@ -144,20 +152,79 @@ export const WhatsAppView: React.FC<WhatsAppViewProps> = ({
       enabled: false,
       template: `Sentimos sua falta na *${activeTenant?.name || 'nossa empresa'}*, {cliente}! Que tal renovar seus cuidados esta semana?\n\nAgende seu horário com prioridade pelo link: {link_agendamento}`,
     },
-  ]);
+  ];
 
-  // Handle Trigger Toggle
-  const handleToggleTrigger = (triggerId: string) => {
-    setTriggers((prev) =>
-      prev.map((t) => {
-        if (t.id === triggerId) {
-          const next = !t.enabled;
-          onTriggerToast(`Automação "${t.title}" ${next ? 'ativada' : 'pausada'}`);
-          return { ...t, enabled: next };
+  // Active Triggers persisted in Supabase (whatsapp_triggers)
+  const [triggers, setTriggers] = useState<WhatsappTriggerItem[]>(buildDefaultTriggers);
+  const [savingTriggerId, setSavingTriggerId] = useState<string | null>(null);
+
+  // Real Dispatch Logs persisted in Supabase (whatsapp_logs)
+  const [dispatchLogs, setDispatchLogs] = useState<WhatsappLogItem[]>([]);
+
+  useEffect(() => {
+    if (!activeTenant?.id) return;
+    let cancelled = false;
+
+    Promise.all([
+      fetchWhatsappTriggersFromSupabase(activeTenant.id),
+      fetchWhatsappLogsFromSupabase(activeTenant.id),
+    ])
+      .then(([savedTriggers, savedLogs]) => {
+        if (cancelled) return;
+        const defaults = buildDefaultTriggers();
+        if (savedTriggers.length > 0) {
+          const mapByKey = new Map(savedTriggers.map((t) => [t.id, t]));
+          setTriggers(defaults.map((def) => mapByKey.get(def.id) || def));
+        } else {
+          setTriggers(defaults);
         }
-        return t;
+        setDispatchLogs(savedLogs);
       })
-    );
+      .catch((err: any) => {
+        if (cancelled) return;
+        console.error('Erro ao carregar automações e logs do WhatsApp:', err);
+        onTriggerToast(err?.message || 'Erro ao carregar automações do WhatsApp do banco.');
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activeTenant?.id]);
+
+  // Handle Trigger Toggle (persists to Supabase whatsapp_triggers)
+  const handleToggleTrigger = async (triggerId: string) => {
+    if (!activeTenant?.id) return;
+    const current = triggers.find((t) => t.id === triggerId);
+    if (!current) return;
+
+    const updatedTrigger: WhatsappTriggerItem = { ...current, enabled: !current.enabled };
+    setTriggers((prev) => prev.map((t) => (t.id === triggerId ? updatedTrigger : t)));
+    setSavingTriggerId(triggerId);
+
+    try {
+      await upsertWhatsappTriggerInSupabase(activeTenant.id, updatedTrigger);
+      onTriggerToast(`Automação "${updatedTrigger.title}" ${updatedTrigger.enabled ? 'ativada' : 'pausada'} no banco de dados.`);
+    } catch (err: any) {
+      // Revert on failure
+      setTriggers((prev) => prev.map((t) => (t.id === triggerId ? current : t)));
+      onTriggerToast(err?.message || 'Erro ao salvar status do gatilho no banco.');
+    } finally {
+      setSavingTriggerId(null);
+    }
+  };
+
+  // Handle Trigger Template Save to Supabase
+  const handleSaveTriggerTemplate = async (trigger: WhatsappTriggerItem) => {
+    if (!activeTenant?.id) return;
+    setSavingTriggerId(trigger.id);
+    try {
+      await upsertWhatsappTriggerInSupabase(activeTenant.id, trigger);
+      onTriggerToast(`Modelo "${trigger.title}" salvo no banco de dados!`);
+    } catch (err: any) {
+      onTriggerToast(err?.message || 'Erro ao salvar modelo no banco de dados.');
+    } finally {
+      setSavingTriggerId(null);
+    }
   };
 
   // Handle Trigger Template Edit
@@ -177,7 +244,7 @@ export const WhatsAppView: React.FC<WhatsAppViewProps> = ({
         return t;
       })
     );
-    onTriggerToast(`Variável ${token} inserida no modelo`);
+    onTriggerToast(`Variável ${token} inserida. Clique em "Salvar Modelo" para gravar no banco.`);
   };
 
   // Format Dynamic Preview with Real Tenant & Client Data
@@ -479,6 +546,20 @@ export const WhatsAppView: React.FC<WhatsAppViewProps> = ({
           if (res.success) {
             sentCount++;
           }
+
+          if (activeTenant?.id) {
+            createWhatsappLogInSupabase(activeTenant.id, {
+              clientName: client.name,
+              clientPhone: client.phone,
+              triggerTitle: 'Transmissão em Massa',
+              messagePreview: personalized,
+              status: res.success ? 'enviado' : 'falha',
+              providerMessageId: res.messageId,
+              errorMessage: res.error,
+            })
+              .then((savedLog) => setDispatchLogs((prev) => [savedLog, ...prev]))
+              .catch(() => {});
+          }
         }
       }
 
@@ -523,6 +604,20 @@ export const WhatsAppView: React.FC<WhatsAppViewProps> = ({
         });
         onTriggerToast(res.error || 'Falha ao enviar mensagem de teste.');
       }
+
+      if (activeTenant?.id) {
+        createWhatsappLogInSupabase(activeTenant.id, {
+          clientName: 'Teste Manual',
+          clientPhone: testPhone,
+          triggerTitle: 'Envio de Teste Z-API',
+          messagePreview: testCustomMessage,
+          status: res.success ? 'enviado' : 'falha',
+          providerMessageId: res.messageId,
+          errorMessage: res.error,
+        })
+          .then((savedLog) => setDispatchLogs((prev) => [savedLog, ...prev]))
+          .catch(() => {});
+      }
     } catch (err: any) {
       setTestResult({
         success: false,
@@ -566,6 +661,20 @@ export const WhatsAppView: React.FC<WhatsAppViewProps> = ({
         onTriggerToast(`Notificação enviada com sucesso para ${apt.clientName} via Z-API!`);
       } else {
         onTriggerToast(`Aviso Z-API: ${res.error || 'Verifique se o QR Code da Z-API está conectado.'}`);
+      }
+
+      if (activeTenant?.id) {
+        createWhatsappLogInSupabase(activeTenant.id, {
+          clientName: apt.clientName,
+          clientPhone: apt.clientPhone,
+          triggerTitle: 'Confirmação de Agendamento',
+          messagePreview: msg,
+          status: res.success ? 'enviado' : 'falha',
+          providerMessageId: res.messageId,
+          errorMessage: res.error,
+        })
+          .then((savedLog) => setDispatchLogs((prev) => [savedLog, ...prev]))
+          .catch(() => {});
       }
     } catch (err) {
       onTriggerToast('Erro ao disparar notificação.');
@@ -672,7 +781,7 @@ export const WhatsAppView: React.FC<WhatsAppViewProps> = ({
                 {connectedPhone && (
                   <> &bull; Número do Celular: <strong className="font-mono text-emerald-300">{connectedPhone}</strong></>
                 )}
-                {' '}&bull; Confirmações de agendamento, lembretes de 24h e o robô de inteligência artificial operam diretamente por este chip.
+                {' '}&bull; Confirmações de agendamento, lembretes de 24h e o chatbot WhatsApp operam diretamente por este chip.
               </p>
             </div>
           </div>
@@ -898,22 +1007,34 @@ export const WhatsAppView: React.FC<WhatsAppViewProps> = ({
                 </div>
 
                 {/* Footer Controls */}
-                <div className="flex items-center justify-between pt-3 border-t border-slate-100">
+                <div className="flex items-center justify-between gap-2 pt-3 border-t border-slate-100 flex-wrap">
                   <span className="text-[11px] text-slate-500">
                     Gatilho: <strong>{trig.enabled ? 'Ativo na fila' : 'Pausado'}</strong>
                   </span>
 
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const msg = formatTemplatePreview(trig.template);
-                      openWhatsAppDirect(activeTenant.ownerPhone || '', msg);
-                    }}
-                    className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-600 hover:text-white text-emerald-800 text-xs font-bold border border-emerald-200 transition-all cursor-pointer"
-                  >
-                    <span className="material-symbols-outlined text-xs">send</span>
-                    Testar no WhatsApp Web
-                  </button>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={savingTriggerId === trig.id}
+                      onClick={() => handleSaveTriggerTemplate(trig)}
+                      className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-purple-600 hover:bg-purple-700 text-white text-xs font-bold transition-all cursor-pointer disabled:opacity-50"
+                    >
+                      <span className="material-symbols-outlined text-xs">save</span>
+                      {savingTriggerId === trig.id ? 'Salvando...' : 'Salvar Modelo'}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const msg = formatTemplatePreview(trig.template);
+                        openWhatsAppDirect(activeTenant.ownerPhone || '', msg);
+                      }}
+                      className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-600 hover:text-white text-emerald-800 text-xs font-bold border border-emerald-200 transition-all cursor-pointer"
+                    >
+                      <span className="material-symbols-outlined text-xs">send</span>
+                      Testar no WhatsApp Web
+                    </button>
+                  </div>
                 </div>
               </div>
             ))}
@@ -923,7 +1044,75 @@ export const WhatsAppView: React.FC<WhatsAppViewProps> = ({
 
       {/* TAB 2: LOGS DE AGENDAMENTOS & DISPAROS */}
       {activeTab === 'logs' && (
-        <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+        <div className="space-y-4">
+          {/* Histórico Real de Disparos Registrados no Banco */}
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+            <div className="p-4 border-b border-slate-200 flex items-center justify-between">
+              <div>
+                <h3 className="font-bold text-sm text-slate-900">Histórico Real de Disparos WhatsApp</h3>
+                <p className="text-xs text-slate-500">
+                  Mensagens enviadas pela {activeTenant.name} gravadas no banco de dados.
+                </p>
+              </div>
+              <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-purple-50 text-purple-700">
+                {dispatchLogs.length} disparo(s) registrado(s)
+              </span>
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead>
+                  <tr className="bg-slate-50 text-slate-600 border-b border-slate-200 font-semibold">
+                    <th className="py-3 px-4">Destinatário</th>
+                    <th className="py-3 px-4">Tipo / Gatilho</th>
+                    <th className="py-3 px-4">Mensagem</th>
+                    <th className="py-3 px-4">Data / Hora</th>
+                    <th className="py-3 px-4 text-right">Status</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {dispatchLogs.length === 0 ? (
+                    <tr>
+                      <td colSpan={5} className="py-8 text-center text-slate-400">
+                        Nenhum disparo registrado no banco ainda. Envie um teste, transmissão ou notificação de agendamento para ver aqui.
+                      </td>
+                    </tr>
+                  ) : (
+                    dispatchLogs.map((item) => (
+                      <tr key={item.id} className="hover:bg-slate-50/60 transition-colors">
+                        <td className="py-3 px-4 font-semibold text-slate-900">
+                          {item.clientName}
+                          <span className="block text-[11px] text-slate-400 font-mono font-normal">
+                            {item.clientPhone}
+                          </span>
+                        </td>
+                        <td className="py-3 px-4 text-purple-800 font-medium">{item.triggerTitle}</td>
+                        <td className="py-3 px-4 text-slate-600 max-w-xs truncate" title={item.messagePreview}>
+                          {item.messagePreview}
+                        </td>
+                        <td className="py-3 px-4 text-slate-500">{item.createdAt}</td>
+                        <td className="py-3 px-4 text-right">
+                          <span
+                            className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold ${
+                              item.status === 'enviado'
+                                ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                : 'bg-rose-50 text-rose-700 border border-rose-200'
+                            }`}
+                            title={item.errorMessage || ''}
+                          >
+                            {item.status === 'enviado' ? 'Enviado' : 'Falha'}
+                          </span>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          {/* Fila de Agendamentos para Disparo Rápido */}
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
           <div className="p-4 border-b border-slate-200 flex items-center justify-between">
             <div>
               <h3 className="font-bold text-sm text-slate-900">Agendamentos & Notificações</h3>
@@ -1005,6 +1194,7 @@ export const WhatsAppView: React.FC<WhatsAppViewProps> = ({
                 )}
               </tbody>
             </table>
+          </div>
           </div>
         </div>
       )}

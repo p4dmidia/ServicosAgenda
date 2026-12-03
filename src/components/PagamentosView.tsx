@@ -8,6 +8,13 @@ import {
   testAsaasConnection,
   validatePixKey,
 } from '../services/pixGeneratorService';
+import {
+  BookingPaymentRecord,
+  fetchBookingPaymentsFromSupabase,
+  createManualChargeInSupabase,
+  updateBookingPaymentStatusInSupabase,
+} from '../services/paymentService';
+import { createFinancialTransaction } from '../services/financeService';
 
 interface PagamentosViewProps {
   appointments?: Appointment[];
@@ -44,7 +51,7 @@ export const PagamentosView: React.FC<PagamentosViewProps> = ({
   // Filter state for transactions
   const [filterStatus, setFilterStatus] = useState<string>('todos');
   const [isNewChargeModalOpen, setIsNewChargeModalOpen] = useState(false);
-  const [activeQrModalTx, setActiveQrModalTx] = useState<PaymentTransaction | null>(null);
+  const [activeQrModalTx, setActiveQrModalTx] = useState<BookingPaymentRecord | null>(null);
 
   // Gateway Provider Selection
   const [depositGateway, setDepositGateway] = useState<NonNullable<TenantSettings['depositGateway']>>(
@@ -325,8 +332,37 @@ export const PagamentosView: React.FC<PagamentosViewProps> = ({
     }
   };
 
-  // Manual charges generated via "+ Gerar Cobrança PIX"
-  const [manualCharges, setManualCharges] = useState<PaymentTransaction[]>([]);
+  // Real booking_payments persisted in Supabase
+  const [persistedPayments, setPersistedPayments] = useState<BookingPaymentRecord[]>([]);
+  const [isLoadingPayments, setIsLoadingPayments] = useState(true);
+  const [isSubmittingCharge, setIsSubmittingCharge] = useState(false);
+
+  useEffect(() => {
+    if (!activeTenant?.id) {
+      setPersistedPayments([]);
+      setIsLoadingPayments(false);
+      return;
+    }
+    let cancelled = false;
+    setIsLoadingPayments(true);
+    fetchBookingPaymentsFromSupabase(activeTenant.id)
+      .then((rows) => {
+        if (!cancelled) setPersistedPayments(rows);
+      })
+      .catch((err: any) => {
+        if (!cancelled) {
+          console.error('Erro ao carregar pagamentos:', err);
+          onTriggerToast(err?.message || 'Erro ao carregar histórico de cobranças do banco.');
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setIsLoadingPayments(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activeTenant?.id]);
 
   // Form State for creating immediate charge at counter/reception
   const [chargeForm, setChargeForm] = useState({
@@ -337,51 +373,59 @@ export const PagamentosView: React.FC<PagamentosViewProps> = ({
     type: 'Total do Atendimento' as PaymentTransaction['type'],
   });
 
-  // Dynamic Gateway Transactions from real database appointments + manual charges
-  const transactions = useMemo<PaymentTransaction[]>(() => {
-    const aptCharges: PaymentTransaction[] = appointments.map((a, idx) => {
-      const priceNum = Number(a.price) || 0;
-      const isSignal =
-        signalActive &&
-        ((depositType === 'fixed' && depositFixedAmount > 0) || (depositType === 'percentage' && depositPercentage > 0));
+  // Dynamic Gateway Transactions: persisted booking_payments + appointments without payment row yet
+  const transactions = useMemo<BookingPaymentRecord[]>(() => {
+    const paidAptIds = new Set(
+      persistedPayments.map((p) => p.appointmentId).filter(Boolean) as string[]
+    );
 
-      const isCompleted = a.status === 'CONCLUIDO';
-      const isCancelled = a.status === 'CANCELADO' || a.status === 'NAO_COMPARECEU';
+    const aptCharges: BookingPaymentRecord[] = appointments
+      .filter((a) => !a.id || !paidAptIds.has(a.id))
+      .map((a, idx) => {
+        const priceNum = Number(a.price) || 0;
+        const isSignal =
+          signalActive &&
+          ((depositType === 'fixed' && depositFixedAmount > 0) || (depositType === 'percentage' && depositPercentage > 0));
 
-      const shortId = a.id ? a.id.replace(/-/g, '').slice(0, 6).toUpperCase() : `APT${idx + 100}`;
-      const txCode = `COB-${shortId}`;
+        const isCompleted = a.status === 'CONCLUIDO';
+        const isCancelled = a.status === 'CANCELADO' || a.status === 'NAO_COMPARECEU';
 
-      const activeKey = depositPixKey || activeTenant?.settings?.depositPixKey || activeTenant?.settings?.pixKey || '';
-      const payload = activeKey
-        ? generatePixCopiaECola({
-            pixKey: activeKey,
-            merchantName: depositPixMerchantName || activeTenant?.name || 'EMPRESA',
-            merchantCity: depositPixMerchantCity || 'SAO PAULO',
-            amount: priceNum,
-            txId: txCode,
-            description: `${a.service || 'Servico'} ${shortId}`,
-          })
-        : '';
+        const shortId = a.id ? a.id.replace(/-/g, '').slice(0, 6).toUpperCase() : `APT${idx + 100}`;
+        const txCode = `COB-${shortId}`;
 
-      return {
-        id: `apt-tx-${a.id || idx}`,
-        txId: txCode,
-        clientName: a.clientName || 'Cliente',
-        clientPhone: a.clientPhone || '',
-        description: `${a.service || 'Procedimento'} - ${a.professional || 'Profissional'}`,
-        type: isSignal ? 'Sinal de Reserva' : 'Total do Atendimento',
-        method: 'PIX Dinâmico',
-        amount: priceNum,
-        status: isCancelled ? 'Estornado' : isCompleted ? 'Aprovado' : 'Pendente',
-        createdAt: a.date ? `${a.date} às ${a.time || '09:00'}` : 'Hoje',
-        pixPayload: payload,
-      };
-    });
+        const activeKey = depositPixKey || activeTenant?.settings?.depositPixKey || activeTenant?.settings?.pixKey || '';
+        const payload = activeKey
+          ? generatePixCopiaECola({
+              pixKey: activeKey,
+              merchantName: depositPixMerchantName || activeTenant?.name || 'EMPRESA',
+              merchantCity: depositPixMerchantCity || 'SAO PAULO',
+              amount: priceNum,
+              txId: txCode,
+              description: `${a.service || 'Servico'} ${shortId}`,
+            })
+          : '';
 
-    return [...manualCharges, ...aptCharges];
+        return {
+          id: `apt-tx-${a.id || idx}`,
+          appointmentId: a.id || null,
+          txId: txCode,
+          clientName: a.clientName || 'Cliente',
+          clientPhone: a.clientPhone || '',
+          description: `${a.service || 'Procedimento'} - ${a.professional || 'Profissional'}`,
+          type: isSignal ? 'Sinal de Reserva' : 'Total do Atendimento',
+          method: 'PIX Dinâmico',
+          amount: priceNum,
+          status: isCancelled ? 'Estornado' : isCompleted ? 'Aprovado' : 'Pendente',
+          createdAt: a.date ? `${a.date} às ${a.time || '09:00'}` : 'Hoje',
+          pixPayload: payload,
+          isPersisted: false,
+        };
+      });
+
+    return [...persistedPayments, ...aptCharges];
   }, [
     appointments,
-    manualCharges,
+    persistedPayments,
     signalActive,
     depositType,
     depositFixedAmount,
@@ -409,62 +453,131 @@ export const PagamentosView: React.FC<PagamentosViewProps> = ({
   const conversionRate =
     totalChargesCount > 0 ? ((approvedChargesCount / totalChargesCount) * 100).toFixed(1) : '100.0';
 
-  // Create immediate charge using company's configured Pix Gateway
-  const handleCreateCharge = (e: React.FormEvent) => {
+  // Create immediate charge using company's configured Pix Gateway and save to Supabase booking_payments
+  const handleCreateCharge = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!activeTenant?.id) return;
     if (!chargeForm.clientName.trim() || !chargeForm.amount) {
       onTriggerToast('Preencha o nome do cliente e o valor da cobrança.');
       return;
     }
 
-    const txCode = `PIX-${Math.floor(100000 + Math.random() * 900000)}`;
     const parsedAmount = parseFloat(chargeForm.amount) || 0;
+    if (parsedAmount <= 0) {
+      onTriggerToast('Informe um valor maior que zero.');
+      return;
+    }
 
     const activeKey =
       depositPixKey.trim() ||
       activeTenant?.settings?.depositPixKey ||
       activeTenant?.settings?.pixKey ||
-      activeTenant?.ownerPhone ||
-      '11999998888';
+      '';
 
+    if (!activeKey) {
+      onTriggerToast('Configure a Chave Pix da empresa na aba "Configurar Gateway" antes de gerar cobranças.');
+      return;
+    }
+
+    const txCode = `PIX-${Math.floor(100000 + Math.random() * 900000)}`;
     const merchantName = depositPixMerchantName.trim() || activeTenant?.name || 'ServicosAgenda';
     const merchantCity = depositPixMerchantCity.trim() || 'SAO PAULO';
 
     const pixPayload = generatePixCopiaECola({
       pixKey: activeKey,
-      merchantName: merchantName,
-      merchantCity: merchantCity,
+      merchantName,
+      merchantCity,
       amount: parsedAmount,
       txId: txCode,
       description: chargeForm.description || 'Cobranca no Balcao',
     });
 
-    const newTx: PaymentTransaction = {
-      id: `manual-gw-${Date.now()}`,
-      txId: txCode,
-      clientName: chargeForm.clientName,
-      clientPhone: chargeForm.clientPhone,
-      description: chargeForm.description || 'Cobrança Pix no Balcão',
-      type: chargeForm.type,
-      method: 'PIX Dinâmico',
-      amount: parsedAmount,
-      status: 'Pendente',
-      createdAt: 'Agora mesmo',
-      pixPayload: pixPayload,
-    };
+    setIsSubmittingCharge(true);
+    try {
+      const savedTx = await createManualChargeInSupabase(activeTenant.id, {
+        clientName: chargeForm.clientName,
+        clientPhone: chargeForm.clientPhone,
+        description: chargeForm.description || 'Cobrança Pix no Balcão',
+        chargeType: chargeForm.type,
+        amount: parsedAmount,
+        gateway: depositGateway,
+        pixCopyPaste: pixPayload,
+        initialStatus: 'pendente',
+      });
 
-    setManualCharges((prev) => [newTx, ...prev]);
-    setIsNewChargeModalOpen(false);
-    setActiveQrModalTx(newTx);
-    onTriggerToast(`Cobrança Pix de R$ ${parsedAmount.toFixed(2)} gerada para ${chargeForm.clientName}!`);
+      setPersistedPayments((prev) => [savedTx, ...prev]);
+      setIsNewChargeModalOpen(false);
+      setChargeForm({
+        clientName: '',
+        clientPhone: '+55 11 ',
+        description: '',
+        amount: '',
+        type: 'Total do Atendimento',
+      });
+      setActiveQrModalTx(savedTx);
+      onTriggerToast(`Cobrança Pix de R$ ${parsedAmount.toFixed(2)} salva no banco para ${savedTx.clientName}!`);
+    } catch (err: any) {
+      onTriggerToast(err?.message || 'Erro ao salvar cobrança Pix no banco de dados.');
+    } finally {
+      setIsSubmittingCharge(false);
+    }
   };
 
-  const handleSimulateApproval = (txId: string) => {
-    setManualCharges((prev) =>
-      prev.map((t) => (t.id === txId ? { ...t, status: 'Aprovado' } : t))
-    );
-    setActiveQrModalTx(null);
-    onTriggerToast('✅ Webhook Recebido: Pagamento PIX Aprovado Instantaneamente!');
+  // Real manual receipt confirmation: updates booking_payments to 'pago' and records RECEITA in financial_transactions
+  const handleConfirmManualPayment = async (tx: BookingPaymentRecord) => {
+    if (!activeTenant?.id) return;
+    setIsSubmittingCharge(true);
+    try {
+      let updatedRecord: BookingPaymentRecord;
+      if (tx.isPersisted) {
+        updatedRecord = await updateBookingPaymentStatusInSupabase(activeTenant.id, tx.id, 'pago');
+        setPersistedPayments((prev) => prev.map((p) => (p.id === tx.id ? updatedRecord : p)));
+      } else {
+        updatedRecord = await createManualChargeInSupabase(activeTenant.id, {
+          appointmentId: tx.appointmentId || null,
+          clientName: tx.clientName,
+          clientPhone: tx.clientPhone,
+          description: tx.description,
+          chargeType: tx.type,
+          amount: tx.amount,
+          gateway: depositGateway,
+          pixCopyPaste: tx.pixPayload || '',
+          initialStatus: 'pago',
+        });
+        setPersistedPayments((prev) => [updatedRecord, ...prev]);
+      }
+
+      // Launch corresponding RECEITA in financial_transactions
+      await createFinancialTransaction(activeTenant.id, {
+        type: 'receita',
+        category: tx.type === 'Sinal de Reserva' ? 'Sinal de Reserva' : 'Recebimento Pix',
+        description: `${tx.type} - ${tx.clientName} (${tx.description})`,
+        amount: tx.amount,
+        payment_method: 'PIX',
+        status: 'PAGO',
+      }).catch((finErr) => {
+        console.warn('Pagamento confirmado, mas houve aviso ao lançar no financeiro:', finErr);
+      });
+
+      setActiveQrModalTx(null);
+      onTriggerToast(`Recebimento de R$ ${tx.amount.toFixed(2)} confirmado e gravado no banco de dados!`);
+    } catch (err: any) {
+      onTriggerToast(err?.message || 'Erro ao confirmar recebimento no banco de dados.');
+    } finally {
+      setIsSubmittingCharge(false);
+    }
+  };
+
+  const handleRefundPayment = async (tx: BookingPaymentRecord) => {
+    if (!activeTenant?.id || !tx.isPersisted) return;
+    if (!window.confirm(`Deseja marcar a cobrança de ${tx.clientName} como Estornada no banco de dados?`)) return;
+    try {
+      const updated = await updateBookingPaymentStatusInSupabase(activeTenant.id, tx.id, 'estornado');
+      setPersistedPayments((prev) => prev.map((p) => (p.id === tx.id ? updated : p)));
+      onTriggerToast(`Cobrança ${tx.txId} marcada como Estornada no banco.`);
+    } catch (err: any) {
+      onTriggerToast(err?.message || 'Erro ao atualizar status de estorno.');
+    }
   };
 
   const handleSelectExistingClient = (e: React.ChangeEvent<HTMLSelectElement>) => {
@@ -1609,6 +1722,17 @@ export const PagamentosView: React.FC<PagamentosViewProps> = ({
                             </button>
                           )}
 
+                          {tx.isPersisted && tx.status === 'Aprovado' && (
+                            <button
+                              onClick={() => handleRefundPayment(tx)}
+                              className="px-2 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-semibold cursor-pointer"
+                              type="button"
+                              title="Marcar pagamento como estornado"
+                            >
+                              Estornar
+                            </button>
+                          )}
+
                           <button
                             onClick={() => onOpenWhatsAppChat?.(tx.clientPhone, tx.clientName)}
                             className="p-1 rounded-lg text-emerald-600 hover:bg-emerald-50 cursor-pointer"
@@ -1838,15 +1962,18 @@ export const PagamentosView: React.FC<PagamentosViewProps> = ({
               </a>
             )}
 
-            {/* Simular Aprovação do Gateway */}
-            <button
-              onClick={() => handleSimulateApproval(activeQrModalTx.id)}
-              className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs shadow-xs transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
-              type="button"
-            >
-              <span className="material-symbols-outlined text-[1rem]">check_circle</span>
-              Simular Confirmação do Pagamento
-            </button>
+            {/* Confirmação Real (Baixa Manual no Banco + Lançamento Financeiro) */}
+            {activeQrModalTx.status !== 'Aprovado' && (
+              <button
+                onClick={() => handleConfirmManualPayment(activeQrModalTx)}
+                disabled={isSubmittingCharge}
+                className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs shadow-xs transition-colors flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+                type="button"
+              >
+                <span className="material-symbols-outlined text-[1rem]">check_circle</span>
+                {isSubmittingCharge ? 'Confirmando no banco...' : 'Confirmar Recebimento (Baixa Manual)'}
+              </button>
+            )}
           </div>
         </div>
       )}

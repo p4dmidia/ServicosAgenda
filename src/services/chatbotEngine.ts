@@ -51,7 +51,7 @@ export const createDefaultFlow = (
   return {
     enabled: true,
     botName: 'Assistente Virtual',
-    simulatedConversationsCount: 184,
+    simulatedConversationsCount: 0,
     fallbackMessage: 'Desculpe, não entendi essa opção. Por favor, escolha uma das opções do menu ou digite "atendente" para falar com nossa equipe.',
     humanHandoffPhone: '+55 11 99999-9999',
     nodes: [

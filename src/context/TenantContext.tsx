@@ -203,15 +203,7 @@ export const TenantProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       if (fromList) return fromList;
     }
     if (activeMembership?.tenants) {
-      const mapped = mapDbTenantToAppTenant(activeMembership.tenants);
-      try {
-        const rawSettings = localStorage.getItem(`saas_tenant_settings_${mapped.id}`);
-        if (rawSettings) {
-          const parsed = JSON.parse(rawSettings);
-          mapped.settings = { ...mapped.settings, ...parsed };
-        }
-      } catch (e) {}
-      return mapped;
+      return mapDbTenantToAppTenant(activeMembership.tenants);
     }
     return tenants[0] || null;
   }, [tenants, activeTenantId, activeMembership]);
@@ -274,11 +266,15 @@ export const TenantProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   };
 
   const updateTenant = async (id: string, updates: Partial<Tenant>) => {
+    const previousTenants = tenants;
+
+    // Persist strictly to Supabase first so UI never fakes a failed save
+    await updateTenantInSupabase(id, updates);
+
     setTenants((prev) => {
       const exists = prev.some((t) => t.id === id);
-      let updated: Tenant[];
       if (exists) {
-        updated = prev.map((t) => {
+        return prev.map((t) => {
           if (t.id === id) {
             return {
               ...t,
@@ -290,7 +286,8 @@ export const TenantProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           }
           return t;
         });
-      } else if (activeTenant?.id === id) {
+      }
+      if (activeTenant?.id === id) {
         const merged: Tenant = {
           ...activeTenant,
           ...updates,
@@ -299,45 +296,12 @@ export const TenantProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             ? { ...activeTenant.settings, ...updates.settings }
             : activeTenant.settings,
         };
-        updated = [merged, ...prev];
-      } else {
-        updated = prev;
+        return [merged, ...prev];
       }
-      try {
-        if (updated.length > 0) {
-          localStorage.setItem('saas_tenants', JSON.stringify(updated));
-        }
-      } catch (e) {}
-      return updated;
+      return previousTenants;
     });
 
     setActiveTenantId(id);
-
-    try {
-      if (updates.settings) {
-        localStorage.setItem(`saas_tenant_settings_${id}`, JSON.stringify(updates.settings));
-      }
-      localStorage.setItem(`saas_tenant_data_${id}`, JSON.stringify(updates));
-
-      const rawUser = localStorage.getItem('auth_active_user');
-      if (rawUser) {
-        const parsed = JSON.parse(rawUser);
-        if (parsed.tenant && (parsed.tenant.id === id || parsed.tenant.slug === updates.slug)) {
-          parsed.tenant = {
-            ...parsed.tenant,
-            ...updates,
-            settings: { ...parsed.tenant.settings, ...(updates.settings || {}) },
-          };
-          localStorage.setItem('auth_active_user', JSON.stringify(parsed));
-        }
-      }
-    } catch (e) {}
-
-    try {
-      await updateTenantInSupabase(id, updates);
-    } catch (err) {
-      console.warn('Aviso ao sincronizar tenant com Supabase:', err);
-    }
   };
 
   const toggleTenantStatus = async (id: string) => {
@@ -345,18 +309,13 @@ export const TenantProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     if (!target) return;
 
     const newStatus = target.status === 'ativo' ? 'suspenso' : 'ativo';
+    await updateTenantInSupabase(id, { status: newStatus });
 
     setTenants((prev) =>
       prev.map((t) =>
         t.id === id ? { ...t, status: newStatus } : t
       )
     );
-
-    try {
-      await updateTenantInSupabase(id, { status: newStatus });
-    } catch (err) {
-      console.error('Falha ao alternar status do tenant no Supabase:', err);
-    }
   };
 
   const impersonateTenant = (id: string, onNavigate?: (screen: ScreenType) => void) => {

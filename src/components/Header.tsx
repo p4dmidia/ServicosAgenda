@@ -5,8 +5,16 @@ import { useTenant } from '../context/TenantContext';
 import { useAuth } from '../context/AuthContext';
 import { UserProfileModal } from './UserProfileModal';
 
+interface HeaderNotification {
+  id: string | number;
+  title: string;
+  desc: string;
+  time: string;
+}
+
 interface HeaderProps {
   currentScreen?: ScreenType;
+  notifications?: HeaderNotification[];
   onOpenMobileMenu?: () => void;
   onToggleMobileMenu?: () => void;
   onOpenNewAppointment: () => void;
@@ -42,6 +50,7 @@ const SCREEN_TITLES: Record<ScreenType, string> = {
 
 export const Header: React.FC<HeaderProps> = ({
   currentScreen = 'visao-geral',
+  notifications = [],
   onOpenMobileMenu,
   onToggleMobileMenu,
   onOpenNewAppointment,
@@ -60,15 +69,12 @@ export const Header: React.FC<HeaderProps> = ({
   const [showProfileMenu, setShowProfileMenu] = useState(false);
   const [showTenantSwitcher, setShowTenantSwitcher] = useState(false);
   const [showProfileModal, setShowProfileModal] = useState(false);
+  const [dismissedNotifIds, setDismissedNotifIds] = useState<Array<string | number>>([]);
 
   // Active company name: prefer activeMembership?.tenants?.name if available, else activeTenant?.name
   const currentCompanyName = activeMembership?.tenants?.name || activeTenant?.name || 'Empresa';
 
-  const notifications = [
-    { id: 1, title: 'Confirmação recebida', desc: 'Ana Carolina confirmou horário das 09h', time: 'Há 5 min' },
-    { id: 2, title: 'Lembrete enviado', desc: '18 mensagens automáticas entregues no WhatsApp', time: 'Há 25 min' },
-    { id: 3, title: 'Estoque baixo', desc: 'Sérum Renovador com apenas 2 unidades', time: 'Há 1 hora' },
-  ];
+  const visibleNotifications = notifications.filter((n) => !dismissedNotifIds.includes(n.id));
 
   return (
     <header
@@ -239,9 +245,11 @@ export const Header: React.FC<HeaderProps> = ({
               title="Notificações"
             >
               <span className="material-symbols-outlined text-[1.25rem]">notifications</span>
-              <span className="absolute top-1 right-1 w-4 h-4 rounded-full bg-[#ba1a1a] text-white text-[0.625rem] font-bold flex items-center justify-center leading-none">
-                3
-              </span>
+              {visibleNotifications.length > 0 && (
+                <span className="absolute top-1 right-1 w-4 h-4 rounded-full bg-[#ba1a1a] text-white text-[0.625rem] font-bold flex items-center justify-center leading-none">
+                  {visibleNotifications.length}
+                </span>
+              )}
             </button>
 
             {/* Notifications Popover */}
@@ -251,32 +259,41 @@ export const Header: React.FC<HeaderProps> = ({
                 className="absolute right-0 mt-2 w-80 rounded-xl bg-white shadow-xl border border-[#eaedff] p-3 z-50 animate-in fade-in zoom-in-95 duration-150"
               >
                 <div className="flex items-center justify-between pb-2 border-b border-[#eaedff]">
-                  <span className="font-semibold text-sm text-[#131b2e]">Notificações (3)</span>
-                  <button
-                    onClick={() => {
-                      setShowNotifications(false);
-                      onTriggerToast('Notificações marcadas como lidas');
-                    }}
-                    className="text-xs text-[#630ed4] hover:underline"
-                  >
-                    Marcar todas lidas
-                  </button>
+                  <span className="font-semibold text-sm text-[#131b2e]">Notificações ({visibleNotifications.length})</span>
+                  {visibleNotifications.length > 0 && (
+                    <button
+                      onClick={() => {
+                        setDismissedNotifIds(notifications.map((n) => n.id));
+                        setShowNotifications(false);
+                        onTriggerToast('Notificações marcadas como lidas');
+                      }}
+                      className="text-xs text-[#630ed4] hover:underline"
+                    >
+                      Marcar todas lidas
+                    </button>
+                  )}
                 </div>
                 <div className="flex flex-col divide-y divide-[#eaedff] max-h-64 overflow-y-auto">
-                  {notifications.map((n) => (
-                    <div
-                      key={n.id}
-                      onClick={() => {
-                        setShowNotifications(false);
-                        onTriggerToast(n.title);
-                      }}
-                      className="py-2.5 hover:bg-[#f2f3ff] px-2 rounded-lg cursor-pointer transition-colors"
-                    >
-                      <p className="text-xs font-semibold text-[#131b2e]">{n.title}</p>
-                      <p className="text-xs text-[#4a4455] mt-0.5 leading-snug">{n.desc}</p>
-                      <span className="text-[0.6875rem] text-[#7b7487] mt-1 block">{n.time}</span>
+                  {visibleNotifications.length === 0 ? (
+                    <div className="py-6 px-2 text-center text-xs text-[#7b7487]">
+                      Nenhuma notificação pendente no momento.
                     </div>
-                  ))}
+                  ) : (
+                    visibleNotifications.map((n) => (
+                      <div
+                        key={n.id}
+                        onClick={() => {
+                          setShowNotifications(false);
+                          onNavigate?.('agenda');
+                        }}
+                        className="py-2.5 hover:bg-[#f2f3ff] px-2 rounded-lg cursor-pointer transition-colors"
+                      >
+                        <p className="text-xs font-semibold text-[#131b2e]">{n.title}</p>
+                        <p className="text-xs text-[#4a4455] mt-0.5 leading-snug">{n.desc}</p>
+                        <span className="text-[0.6875rem] text-[#7b7487] mt-1 block">{n.time}</span>
+                      </div>
+                    ))
+                  )}
                 </div>
               </div>
             )}

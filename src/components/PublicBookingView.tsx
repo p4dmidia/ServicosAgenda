@@ -5,7 +5,11 @@ import { fetchServicesFromSupabase, fetchProfessionalsFromSupabase } from '../se
 import { fetchTenantBySlugFromSupabase } from '../services/tenantService';
 import { useTenant } from '../context/TenantContext';
 import { createClientInSupabase } from '../services/clientService';
-import { createAppointmentInSupabase, fetchAppointmentsFromSupabase } from '../services/appointmentService';
+import {
+  createAppointmentInSupabase,
+  fetchBusySlotsFromSupabase,
+  createBookingPaymentInSupabase,
+} from '../services/appointmentService';
 import { generatePixCopiaECola, getPixQrCodeImageUrl } from '../services/pixGeneratorService';
 import { getTenantCustomForms, saveFormSubmission } from '../services/formService';
 import { supabase } from '../lib/supabase';
@@ -129,7 +133,7 @@ export const PublicBookingView: React.FC<PublicBookingViewProps> = ({
         ? fetchProfessionalsFromSupabase(tenantId, slugOrName).catch(() => [])
         : Promise.resolve(initialProfessionals),
       needsAppointmentsFetch
-        ? fetchAppointmentsFromSupabase(tenantId, slugOrName).catch(() => [])
+        ? fetchBusySlotsFromSupabase(tenantId).catch(() => [])
         : Promise.resolve(appointments),
     ])
       .then(([srvs, profs, apts]) => {
@@ -634,19 +638,22 @@ export const PublicBookingView: React.FC<PublicBookingViewProps> = ({
       const bookingCode = `${prefix}-${Math.floor(1000 + Math.random() * 9000)}`;
       const effectiveName = customerName.trim() || (customerEmail ? customerEmail.split('@')[0] : 'Cliente');
 
-      // Tenta salvar o cliente no Supabase
+      // Se houver sessão autenticada, garante cliente no Supabase (visitantes anônimos já são salvos atomicamente pela RPC create_public_booking)
       if (effectiveTenant?.id) {
-        try {
-          await createClientInSupabase({
-            tenantId: effectiveTenant.id,
-            name: effectiveName,
-            phone: customerPhone,
-            email: customerEmail,
-            favoriteService: selectedService.name,
-            notes: customerPassword ? 'Cadastrado via Agendamento Online' : undefined,
-          });
-        } catch (clientErr) {
-          console.warn('Nota: Cliente salvo localmente/em sessão', clientErr);
+        const { data: sessionData } = await supabase.auth.getSession();
+        if (sessionData?.session?.user) {
+          try {
+            await createClientInSupabase({
+              tenantId: effectiveTenant.id,
+              name: effectiveName,
+              phone: customerPhone,
+              email: customerEmail,
+              favoriteService: selectedService.name,
+              notes: customerPassword ? 'Cadastrado via Agendamento Online' : undefined,
+            });
+          } catch (clientErr) {
+            console.warn('Aviso ao pré-vincular cliente:', clientErr);
+          }
         }
       }
 
@@ -669,29 +676,6 @@ export const PublicBookingView: React.FC<PublicBookingViewProps> = ({
           // Ignora caso usuário já exista ou retorno 422
         }
       }
-
-      const newAppointment: Appointment = {
-        id: `online-apt-${Date.now()}`,
-        tenantId: effectiveTenant?.id,
-        time: selectedTime,
-        clientName: effectiveName,
-        clientPhone: customerPhone,
-        clientInitials: effectiveName
-          .split(' ')
-          .map((n) => n[0])
-          .slice(0, 2)
-          .join('')
-          .toUpperCase(),
-        service: selectedService.name,
-        professional: proName,
-        status: 'AGENDADO',
-        price: selectedService.price,
-        duration: selectedService.duration,
-        date: selectedDate,
-      };
-
-      setInternalAppointments((prev) => [...prev, newAppointment]);
-      onAddAppointment(newAppointment);
 
       // Constrói os objetos de submissão de cada ficha de anamnese vinculada preenchida
       const builtSubmissions = linkedForms.map((form) => {
@@ -734,48 +718,77 @@ export const PublicBookingView: React.FC<PublicBookingViewProps> = ({
         appointmentNotes += `\n__FORM_SUBMISSIONS__:${JSON.stringify(builtSubmissions)}`;
       }
 
-      // Tenta salvar o agendamento no Supabase com validação atômica de concorrência e fichas incorporadas
-      if (effectiveTenant?.id) {
+      if (!effectiveTenant?.id) {
+        triggerToast('Estabelecimento inválido para concluir o agendamento.', 'error');
+        setIsSubmitting(false);
+        return;
+      }
+
+      // Salva o agendamento no Supabase com validação atômica de concorrência (sem duplicar inserção)
+      let savedAppointment: Appointment;
+      try {
+        savedAppointment = await createAppointmentInSupabase({
+          tenantId: effectiveTenant.id,
+          clientName: effectiveName,
+          clientPhone: customerPhone,
+          serviceId: selectedService.id,
+          service: selectedService.name,
+          professionalId: proId,
+          professional: proName,
+          date: selectedDayObj?.isoDate || selectedDate,
+          time: selectedTime,
+          price: selectedService.price,
+          duration: selectedService.duration,
+          status: 'AGENDADO',
+          notes: appointmentNotes,
+        });
+      } catch (aptErr: any) {
+        if (aptErr?.message?.includes('HORARIO_INDISPONIVEL')) {
+          const cleanMsg = aptErr.message.replace('HORARIO_INDISPONIVEL:', '').trim();
+          triggerToast(`⚠️ ${cleanMsg}`, 'error');
+          setSelectedTime('');
+          fetchBusySlotsFromSupabase(effectiveTenant.id)
+            .then((apts) => {
+              if (apts) setInternalAppointments(apts);
+            })
+            .catch(() => {});
+          setCurrentStep(3);
+          setIsSubmitting(false);
+          return;
+        }
+        throw aptErr;
+      }
+
+      // Se exige sinal, grava o registro real na tabela booking_payments do Supabase
+      if (allowSignal && calculatedDepositAmount > 0) {
         try {
-          await createAppointmentInSupabase({
+          await createBookingPaymentInSupabase({
             tenantId: effectiveTenant.id,
+            appointmentId: savedAppointment.id,
             clientName: effectiveName,
             clientPhone: customerPhone,
-            serviceId: selectedService.id,
-            service: selectedService.name,
-            professionalId: proId,
-            professional: proName,
-            date: selectedDayObj?.isoDate || selectedDate,
-            time: selectedTime,
-            price: selectedService.price,
-            duration: selectedService.duration,
-            status: 'AGENDADO',
-            notes: appointmentNotes,
+            serviceName: selectedService.name,
+            totalServicePrice: servicePrice,
+            depositAmount: calculatedDepositAmount,
+            depositPercentage: depositType === 'percentage' ? Number(depositPercentage) : undefined,
+            remainingAmount,
+            paymentStatus: 'pendente',
+            paymentGateway: configuredGateway,
+            pixQrCode: depositQrCodeUrl || undefined,
+            pixCopyPaste: depositPixPayload || undefined,
           });
-        } catch (aptErr: any) {
-          if (aptErr?.message?.includes('HORARIO_INDISPONIVEL')) {
-            const cleanMsg = aptErr.message.replace('HORARIO_INDISPONIVEL:', '').trim();
-            triggerToast(`⚠️ ${cleanMsg}`, 'error');
-            setSelectedTime('');
-            if (effectiveTenant?.id) {
-              fetchAppointmentsFromSupabase(effectiveTenant.id, effectiveTenant.slug || effectiveTenant.name)
-                .then((apts) => {
-                  if (apts) setInternalAppointments(apts);
-                })
-                .catch(() => {});
-            }
-            setCurrentStep(3);
-            setIsSubmitting(false);
-            return;
-          }
-          console.warn('Nota sobre agendamento:', aptErr);
+        } catch (payErr) {
+          console.warn('Aviso ao registrar sinal em booking_payments:', payErr);
         }
       }
 
-      // Persiste todas as fichas de avaliação / anamnese no prontuário local e tenants.settings
+      setInternalAppointments((prev) => [...prev, savedAppointment]);
+      onAddAppointment(savedAppointment);
+
+      // Persiste todas as fichas de avaliação / anamnese
       for (const sub of builtSubmissions) {
         try {
-          await saveFormSubmission(sub);
+          await saveFormSubmission({ ...sub, appointmentId: savedAppointment.id });
         } catch (subErr) {
           console.warn(`Nota ao salvar respostas da ficha ${sub.formTitle}:`, subErr);
         }

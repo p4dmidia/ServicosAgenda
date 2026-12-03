@@ -14,31 +14,31 @@ export interface FinancialTransactionDb {
 }
 
 export async function fetchFinancialTransactions(tenantId: string): Promise<FinancialTransactionDb[]> {
-  try {
-    const { data, error } = await supabase
-      .from('financial_transactions')
-      .select('*')
-      .eq('tenant_id', tenantId)
-      .order('created_at', { ascending: false });
+  if (!tenantId) return [];
 
-    if (!error && data) {
-      return data.map((row: any) => ({
-        id: row.id,
-        tenant_id: row.tenant_id,
-        description: row.description,
-        amount: Number(row.amount) || 0,
-        type: (row.type?.toLowerCase() === 'receita' ? 'receita' : 'despesa') as 'receita' | 'despesa',
-        category: row.category || 'Geral',
-        payment_method: row.payment_method || 'PIX',
-        status: row.status || 'PAGO',
-        due_date: row.due_date || new Date().toISOString(),
-        created_at: row.created_at || new Date().toISOString(),
-      }));
-    }
-  } catch (err) {
-    console.warn('Aviso ao buscar transações financeiras:', err);
+  const { data, error } = await supabase
+    .from('financial_transactions')
+    .select('*')
+    .eq('tenant_id', tenantId)
+    .order('created_at', { ascending: false });
+
+  if (error) {
+    console.error('Erro ao buscar transações financeiras:', error);
+    throw new Error(error.message || 'Erro ao carregar lançamentos financeiros.');
   }
-  return [];
+
+  return (data || []).map((row: any) => ({
+    id: row.id,
+    tenant_id: row.tenant_id,
+    description: row.description,
+    amount: Number(row.amount) || 0,
+    type: (row.type?.toLowerCase() === 'receita' ? 'receita' : 'despesa') as 'receita' | 'despesa',
+    category: row.category || 'Geral',
+    payment_method: row.payment_method || 'PIX',
+    status: row.status || 'PAGO',
+    due_date: row.due_date || new Date().toISOString().split('T')[0],
+    created_at: row.created_at || new Date().toISOString(),
+  }));
 }
 
 export async function createFinancialTransaction(
@@ -54,50 +54,36 @@ export async function createFinancialTransaction(
 ): Promise<FinancialTransactionDb> {
   const payload = {
     tenant_id: tenantId,
-    description: tx.description,
-    amount: tx.amount,
+    description: tx.description.trim(),
+    amount: Number(tx.amount) || 0,
     type: tx.type.toUpperCase(),
-    category: tx.category,
-    payment_method: tx.payment_method,
+    category: tx.category.trim() || 'Geral',
+    payment_method: tx.payment_method || 'PIX',
     status: tx.status || 'PAGO',
     due_date: new Date().toISOString().split('T')[0],
   };
 
-  try {
-    const { data, error } = await supabase
-      .from('financial_transactions')
-      .insert(payload)
-      .select()
-      .single();
+  const { data, error } = await supabase
+    .from('financial_transactions')
+    .insert(payload)
+    .select()
+    .single();
 
-    if (!error && data) {
-      return {
-        id: data.id,
-        tenant_id: data.tenant_id,
-        description: data.description,
-        amount: Number(data.amount) || 0,
-        type: tx.type,
-        category: data.category,
-        payment_method: data.payment_method || 'PIX',
-        status: data.status,
-        due_date: data.due_date,
-        created_at: data.created_at,
-      };
-    }
-  } catch (err) {
-    console.warn('Aviso ao salvar transação financeira no Supabase:', err);
+  if (error || !data) {
+    console.error('Erro ao salvar transação financeira no Supabase:', error);
+    throw new Error(error?.message || 'Não foi possível salvar o lançamento financeiro no banco de dados.');
   }
 
   return {
-    id: `tx-loc-${Date.now()}`,
-    tenant_id: tenantId,
-    description: tx.description,
-    amount: tx.amount,
+    id: data.id,
+    tenant_id: data.tenant_id,
+    description: data.description,
+    amount: Number(data.amount) || 0,
     type: tx.type,
-    category: tx.category,
-    payment_method: tx.payment_method,
-    status: tx.status || 'PAGO',
-    due_date: new Date().toISOString().split('T')[0],
-    created_at: new Date().toISOString(),
+    category: data.category,
+    payment_method: data.payment_method || 'PIX',
+    status: data.status,
+    due_date: data.due_date,
+    created_at: data.created_at,
   };
 }

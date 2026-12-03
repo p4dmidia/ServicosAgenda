@@ -1,6 +1,11 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { Appointment, AppointmentStatus, ScreenType, Professional } from '../types';
 import { useTenant } from '../context/TenantContext';
+import {
+  fetchScheduleBlocksFromSupabase,
+  createScheduleBlockInSupabase,
+  deleteScheduleBlockInSupabase,
+} from '../services/appointmentService';
 
 interface AgendaViewProps {
   onOpenNewAppointment: () => void;
@@ -172,8 +177,39 @@ export const AgendaView: React.FC<AgendaViewProps> = ({
     ];
   }, [professionals, appointments, activeTenant?.ownerName]);
 
-  // Blocked slots state
+  // Blocked slots state loaded from Supabase schedule_blocks
   const [blockedSlots, setBlockedSlots] = useState<BlockedSlot[]>([]);
+
+  useEffect(() => {
+    let isMounted = true;
+    if (!activeTenant?.id) {
+      setBlockedSlots([]);
+      return;
+    }
+
+    fetchScheduleBlocksFromSupabase(activeTenant.id, selectedIsoDate)
+      .then((blocks) => {
+        if (isMounted) {
+          setBlockedSlots(
+            blocks.map((b) => ({
+              id: b.id,
+              professional: b.professional,
+              time: b.time,
+              duration: b.duration,
+              reason: b.reason,
+            }))
+          );
+        }
+      })
+      .catch((err) => {
+        console.warn('Erro ao carregar bloqueios de horário:', err);
+        if (isMounted) setBlockedSlots([]);
+      });
+
+    return () => {
+      isMounted = false;
+    };
+  }, [activeTenant?.id, selectedIsoDate]);
 
   // Form for blocking slot
   const [blockForm, setBlockForm] = useState({
@@ -202,23 +238,49 @@ export const AgendaView: React.FC<AgendaViewProps> = ({
     }
   };
 
-  const handleSaveBlock = (e: React.FormEvent) => {
+  const handleSaveBlock = async (e: React.FormEvent) => {
     e.preventDefault();
-    const newBlock: BlockedSlot = {
-      id: `block-${Date.now()}`,
-      professional: blockForm.professional || activeProfs[0]?.name || 'Geral',
-      time: blockForm.time,
-      duration: blockForm.duration,
-      reason: blockForm.reason,
-    };
-    setBlockedSlots((prev) => [...prev, newBlock]);
-    setIsBlockModalOpen(false);
-    onTriggerToast(`Horário ${newBlock.time} bloqueado para ${newBlock.professional}`);
+    if (!activeTenant?.id) return;
+
+    const profName = blockForm.professional || activeProfs[0]?.name || 'Geral';
+    const matchedProf = professionals.find((p) => p.name === profName);
+
+    try {
+      const saved = await createScheduleBlockInSupabase({
+        tenantId: activeTenant.id,
+        professionalId: matchedProf?.id,
+        professional: profName,
+        date: selectedIsoDate,
+        time: blockForm.time,
+        duration: blockForm.duration,
+        reason: blockForm.reason,
+      });
+
+      setBlockedSlots((prev) => [
+        ...prev,
+        {
+          id: saved.id,
+          professional: saved.professional,
+          time: saved.time,
+          duration: saved.duration,
+          reason: saved.reason,
+        },
+      ]);
+      setIsBlockModalOpen(false);
+      onTriggerToast(`Horário ${saved.time} bloqueado e salvo no banco para ${saved.professional}`);
+    } catch (err: any) {
+      onTriggerToast(err?.message || 'Erro ao salvar bloqueio de horário no banco de dados.');
+    }
   };
 
-  const handleDeleteBlock = (id: string) => {
-    setBlockedSlots((prev) => prev.filter((b) => b.id !== id));
-    onTriggerToast('Bloqueio removido da grade');
+  const handleDeleteBlock = async (id: string) => {
+    try {
+      await deleteScheduleBlockInSupabase(id);
+      setBlockedSlots((prev) => prev.filter((b) => b.id !== id));
+      onTriggerToast('Bloqueio removido da grade');
+    } catch (err: any) {
+      onTriggerToast(err?.message || 'Erro ao remover bloqueio do banco de dados.');
+    }
   };
 
   return (

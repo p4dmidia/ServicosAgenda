@@ -339,70 +339,13 @@ export async function updateTenantInSupabase(id: string, updates: Partial<Tenant
   if (updates.logo !== undefined) payload.logo_url = updates.logo;
   if (mergedSettings !== undefined) payload.settings = mergedSettings;
 
-  if (existingRow) {
-    try {
-      const { error } = await supabase
-        .from('tenants')
-        .update(payload)
-        .eq('id', id);
+  const { error } = await supabase
+    .from('tenants')
+    .update(payload)
+    .eq('id', id);
 
-      if (error) {
-        console.warn(`Aviso ao atualizar tenant ${id} no Supabase:`, error.message);
-      }
-    } catch (err) {
-      console.warn('Exceção ao atualizar tenant:', err);
-    }
-  } else {
-    // If row doesn't exist, insert or upsert
-    try {
-      const insertPayload = {
-        id: id,
-        name: updates.name || 'Minha Empresa',
-        slug: updates.slug || 'minha-empresa',
-        segment: updates.type || 'barbearia',
-        status: updates.status || 'ativo',
-        plan: updates.plan || 'Pro',
-        monthly_fee: updates.monthlyFee || 197,
-        owner_name: updates.ownerName || '',
-        owner_email: updates.ownerEmail || (user?.email || ''),
-        owner_phone: updates.ownerPhone || '',
-        address: updates.address || 'Endereço Comercial Principal',
-        logo_url: updates.logo || null,
-        settings: mergedSettings || {},
-        ...payload,
-      };
-
-      await supabase.from('tenants').upsert(insertPayload);
-    } catch (insertErr) {
-      console.warn('Aviso ao persistir novo tenant no Supabase:', insertErr);
-    }
-  }
-
-  // Ensure tenant_members link exists
-  if (user?.id) {
-    try {
-      await supabase.from('tenant_members').upsert({
-        tenant_id: id,
-        user_id: user.id,
-        role: 'owner',
-      }, { onConflict: 'tenant_id,user_id' });
-    } catch (mErr) {
-      // ignore
-    }
-
-    // Also update user metadata with customized tenant settings backup
-    try {
-      await supabase.auth.updateUser({
-        data: {
-          business_name: updates.name,
-          business_phone: updates.ownerPhone,
-          business_address: updates.address,
-          tenant_id: id,
-          tenant_settings: mergedSettings,
-        },
-      });
-    } catch (uErr) {
-      // ignore
-    }
+  if (error) {
+    console.error(`Erro ao atualizar tenant ${id} no Supabase:`, error);
+    throw new Error(error.message || 'Não foi possível salvar as alterações da empresa no banco de dados.');
   }
 }

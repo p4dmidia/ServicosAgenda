@@ -1,6 +1,12 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { useTenant } from '../context/TenantContext';
 import { Client, Appointment, FidelidadeConfig, FidelidadeClientSummary, FidelidadeTransaction } from '../types';
+import {
+  LoyaltyAccountDb,
+  fetchLoyaltyAccountsFromSupabase,
+  fetchLoyaltyTransactionsFromSupabase,
+  recordLoyaltyOperationInSupabase,
+} from '../services/loyaltyService';
 
 interface FidelidadeViewProps {
   clients?: Client[];
@@ -29,29 +35,44 @@ export const FidelidadeView: React.FC<FidelidadeViewProps> = ({
   });
   const [isSavingRules, setIsSavingRules] = useState(false);
 
-  // Manual Adjustments State
-  const [manualAdjustments, setManualAdjustments] = useState<
-    Record<string, { cashbackDelta: number; pointsDelta: number; redeemedDelta: number; earnedDelta: number }>
-  >({});
+  // Real DB state from loyalty_accounts & loyalty_transactions
+  const [loyaltyAccounts, setLoyaltyAccounts] = useState<LoyaltyAccountDb[]>([]);
+  const [dbTransactions, setDbTransactions] = useState<FidelidadeTransaction[]>([]);
 
-  // Sync with activeTenant settings and localStorage fallback
+  // Sync config from activeTenant.settings (Supabase) — zero localStorage
   useEffect(() => {
-    if (activeTenant?.settings) {
-      if (activeTenant.settings.loyaltyConfig) {
-        setConfig(activeTenant.settings.loyaltyConfig);
-      } else {
-        try {
-          const raw = localStorage.getItem(`loyalty_config_${activeTenant.id}`);
-          if (raw) setConfig(JSON.parse(raw));
-        } catch {}
-      }
-      if (activeTenant.settings.loyaltyAdjustments) {
-        setManualAdjustments(activeTenant.settings.loyaltyAdjustments);
-      }
+    if (activeTenant?.settings?.loyaltyConfig) {
+      setConfig(activeTenant.settings.loyaltyConfig);
     }
-  }, [activeTenant]);
+  }, [activeTenant?.id, activeTenant?.settings?.loyaltyConfig]);
 
-  const [manualTransactions, setManualTransactions] = useState<FidelidadeTransaction[]>([]);
+  // Load real loyalty accounts and transactions from Supabase
+  useEffect(() => {
+    if (!activeTenant?.id) {
+      setLoyaltyAccounts([]);
+      setDbTransactions([]);
+      return;
+    }
+    let isMounted = true;
+    const clientsMap = new Map<string, { name: string }>(clients.map((c) => [c.id, { name: c.name }]));
+
+    Promise.all([
+      fetchLoyaltyAccountsFromSupabase(activeTenant.id),
+      fetchLoyaltyTransactionsFromSupabase(activeTenant.id, clientsMap),
+    ])
+      .then(([accs, txs]) => {
+        if (!isMounted) return;
+        setLoyaltyAccounts(accs);
+        setDbTransactions(txs);
+      })
+      .catch((err) => {
+        console.error('Erro ao carregar fidelidade:', err);
+      });
+
+    return () => {
+      isMounted = false;
+    };
+  }, [activeTenant?.id, clients]);
 
   // Modal de Crédito / Resgate Manual
   const [isManualModalOpen, setIsManualModalOpen] = useState(false);
@@ -64,28 +85,29 @@ export const FidelidadeView: React.FC<FidelidadeViewProps> = ({
     if (!activeTenant?.id) return;
     setIsSavingRules(true);
     try {
-      try {
-        localStorage.setItem(`loyalty_config_${activeTenant.id}`, JSON.stringify(config));
-      } catch {}
-
       await updateTenant(activeTenant.id, {
         settings: {
           ...activeTenant.settings,
           loyaltyConfig: config,
         },
       });
-      onTriggerToast('Parâmetros do programa de fidelidade salvos com sucesso!');
-    } catch (err) {
-      console.warn('Erro ao salvar regras de fidelidade:', err);
-      onTriggerToast('Erro ao salvar regras.');
+      onTriggerToast('Parâmetros do programa de fidelidade salvos no banco de dados!');
+    } catch (err: any) {
+      console.error('Erro ao salvar regras de fidelidade:', err);
+      onTriggerToast(err?.message || 'Erro ao salvar regras no banco de dados.');
     } finally {
       setIsSavingRules(false);
     }
   };
 
-  // Compute Fidelidade Client Summaries dynamically from Real Database
+  // Compute Fidelidade Client Summaries from real loyalty_accounts + completed appointments
   const clientsFidelidade = useMemo<FidelidadeClientSummary[]>(() => {
+    const accountByClientId = new Map<string, LoyaltyAccountDb>(
+      loyaltyAccounts.map((a) => [a.clientId, a])
+    );
+
     return clients.map((c) => {
+      const dbAcc = accountByClientId.get(c.id);
       const clientApts = appointments.filter(
         (a) =>
           (a.clientId && a.clientId === c.id) ||
@@ -101,21 +123,18 @@ export const FidelidadeView: React.FC<FidelidadeViewProps> = ({
       const autoEarnedCashback = (totalSpent * config.cashbackPercent) / 100;
       const autoPoints = Math.round(totalSpent * config.pointsPerReal);
 
-      const adj = manualAdjustments[c.id] || {
-        cashbackDelta: 0,
-        pointsDelta: 0,
-        redeemedDelta: 0,
-        earnedDelta: 0,
-      };
-
-      const totalEarnedCashback = autoEarnedCashback + adj.earnedDelta;
-      const totalRedeemedCashback = adj.redeemedDelta;
+      const totalEarnedCashback = autoEarnedCashback + (dbAcc?.totalEarnedCashback || 0);
+      const totalRedeemedCashback = dbAcc?.totalRedeemedCashback || 0;
       const cashbackBalance = Math.max(0, totalEarnedCashback - totalRedeemedCashback);
-      const pointsBalance = Math.max(0, autoPoints + adj.pointsDelta);
+      const pointsBalance = Math.max(0, autoPoints + (dbAcc?.pointsBalance || 0));
 
-      // Latest appointment date
       let lastDateStr = 'Sem movimentação';
-      if (completedApts.length > 0) {
+      if (dbAcc?.lastMovementAt) {
+        const dt = new Date(dbAcc.lastMovementAt);
+        if (!isNaN(dt.getTime())) {
+          lastDateStr = dt.toLocaleDateString('pt-BR');
+        }
+      } else if (completedApts.length > 0) {
         const sorted = [...completedApts].sort(
           (a, b) => new Date(b.date || 0).getTime() - new Date(a.date || 0).getTime()
         );
@@ -126,7 +145,7 @@ export const FidelidadeView: React.FC<FidelidadeViewProps> = ({
       return {
         clientId: c.id,
         clientName: c.name,
-        clientPhone: c.phone || '+55',
+        clientPhone: c.phone || '',
         pointsBalance,
         cashbackBalance,
         totalEarnedCashback,
@@ -134,9 +153,9 @@ export const FidelidadeView: React.FC<FidelidadeViewProps> = ({
         lastMovementDate: lastDateStr,
       };
     });
-  }, [clients, appointments, config, manualAdjustments]);
+  }, [clients, appointments, config, loyaltyAccounts]);
 
-  // Dynamic Transactions generated from completed appointments + manual operations
+  // Dynamic Transactions from real loyalty_transactions + completed appointments
   const transactions = useMemo<FidelidadeTransaction[]>(() => {
     const aptTxs: FidelidadeTransaction[] = [];
 
@@ -158,8 +177,8 @@ export const FidelidadeView: React.FC<FidelidadeViewProps> = ({
         });
       });
 
-    return [...manualTransactions, ...aptTxs];
-  }, [appointments, config, manualTransactions]);
+    return [...dbTransactions, ...aptTxs];
+  }, [appointments, config, dbTransactions]);
 
   const filteredClients = clientsFidelidade.filter(
     (c) =>
@@ -183,8 +202,9 @@ export const FidelidadeView: React.FC<FidelidadeViewProps> = ({
     onTriggerToast(`Mensagem e saldo copiados para o WhatsApp de ${client.clientName}!`);
   };
 
-  const handleExecuteManualOperation = (e: React.FormEvent) => {
+  const handleExecuteManualOperation = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!activeTenant?.id) return;
     const targetClient = clientsFidelidade.find((c) => c.clientId === selectedClientId) || clientsFidelidade[0];
     if (!targetClient) return;
 
@@ -199,62 +219,37 @@ export const FidelidadeView: React.FC<FidelidadeViewProps> = ({
       return;
     }
 
-    const multiplier = manualOperationType === 'CREDITO' ? 1 : -1;
-    const pointsDelta = Math.round(amount * 10) * multiplier;
+    const pointsAbs = Math.round(amount * 10);
 
-    const current = manualAdjustments[targetClient.clientId] || {
-      cashbackDelta: 0,
-      pointsDelta: 0,
-      redeemedDelta: 0,
-      earnedDelta: 0,
-    };
+    try {
+      const { account, transaction } = await recordLoyaltyOperationInSupabase({
+        tenantId: activeTenant.id,
+        clientId: targetClient.clientId,
+        clientName: targetClient.clientName,
+        type: manualOperationType,
+        cashbackAmount: amount,
+        points: pointsAbs,
+        description:
+          manualReason.trim() ||
+          (manualOperationType === 'CREDITO' ? 'Ajuste de Crédito Manual' : 'Resgate de Saldo no Caixa'),
+      });
 
-    const updatedAdj = {
-      ...manualAdjustments,
-      [targetClient.clientId]: {
-        cashbackDelta: current.cashbackDelta + amount * multiplier,
-        pointsDelta: current.pointsDelta + pointsDelta,
-        earnedDelta:
-          manualOperationType === 'CREDITO'
-            ? current.earnedDelta + amount
-            : current.earnedDelta,
-        redeemedDelta:
-          manualOperationType === 'RESGATE'
-            ? current.redeemedDelta + amount
-            : current.redeemedDelta,
-      },
-    };
-
-    setManualAdjustments(updatedAdj);
-
-    const newTx: FidelidadeTransaction = {
-      id: `tx-fid-${Date.now()}`,
-      clientId: targetClient.clientId,
-      clientName: targetClient.clientName,
-      type: manualOperationType,
-      points: pointsDelta,
-      cashbackAmount: amount * multiplier,
-      description:
-        manualReason ||
-        (manualOperationType === 'CREDITO' ? 'Ajuste de Crédito Manual' : 'Resgate de Saldo no Caixa'),
-      date: 'Agora',
-    };
-
-    setManualTransactions((prev) => [newTx, ...prev]);
-    setIsManualModalOpen(false);
-    onTriggerToast(
-      manualOperationType === 'CREDITO'
-        ? `Crédito de R$ ${amount.toFixed(2)} lançado para ${targetClient.clientName}!`
-        : `Resgate de R$ ${amount.toFixed(2)} efetuado com sucesso!`
-    );
-
-    if (activeTenant?.id) {
-      updateTenant(activeTenant.id, {
-        settings: {
-          ...activeTenant.settings,
-          loyaltyAdjustments: updatedAdj,
-        } as any,
-      }).catch((err) => console.warn('Aviso ao persistir fidelidade no Supabase:', err));
+      setLoyaltyAccounts((prev) => {
+        const exists = prev.some((a) => a.clientId === account.clientId);
+        return exists
+          ? prev.map((a) => (a.clientId === account.clientId ? account : a))
+          : [...prev, account];
+      });
+      setDbTransactions((prev) => [transaction, ...prev]);
+      setIsManualModalOpen(false);
+      onTriggerToast(
+        manualOperationType === 'CREDITO'
+          ? `Crédito de R$ ${amount.toFixed(2)} salvo no banco para ${targetClient.clientName}!`
+          : `Resgate de R$ ${amount.toFixed(2)} salvo no banco com sucesso!`
+      );
+    } catch (err: any) {
+      console.error('Erro ao gravar operação de fidelidade:', err);
+      onTriggerToast(err?.message || 'Erro ao salvar movimentação de fidelidade no banco de dados.');
     }
   };
 

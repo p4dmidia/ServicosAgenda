@@ -160,25 +160,7 @@ export const ClientPortal: React.FC = () => {
         }
         const res = await signInWithEmail(clientAuthEmail.trim(), clientAuthPassword);
         if (!res.success) {
-          // Se falhou o login, tenta ativar primeiro acesso automaticamente para clientes recém-cadastrados
-          try {
-            const signupRes = await signUpWithEmail({
-              name: clientAuthEmail.trim().split('@')[0],
-              email: clientAuthEmail.trim(),
-              password: clientAuthPassword,
-              accountType: 'cliente',
-              tenantId: currentTenant.id,
-            });
-            if (signupRes.success) {
-              const retryLogin = await signInWithEmail(clientAuthEmail.trim(), clientAuthPassword);
-              if (retryLogin.success) {
-                return;
-              }
-            }
-          } catch (autoErr) {
-            // ignore
-          }
-          setClientAuthError(res.error || 'E-mail ou senha incorretos.');
+          setClientAuthError(res.error || 'E-mail ou senha incorretos. Se é seu primeiro acesso, use a aba "Primeiro Acesso".');
         }
       } else {
         if (!clientAuthName.trim()) {
@@ -321,32 +303,69 @@ export const ClientPortal: React.FC = () => {
     };
   }, [currentTenant?.id, currentTenant?.slug, currentTenant?.name, currentTenant?.type]);
 
-  // Clean stale mock localStorage on initial load
-  useEffect(() => {
-    try {
-      const saved = localStorage.getItem('client_portal_appointments');
-      if (saved && (saved.includes('apt-sample') || saved.includes('Dom Camilo') || saved.includes('Bella Vita'))) {
-        localStorage.removeItem('client_portal_appointments');
-      }
-    } catch (e) {}
-  }, []);
-
   // Real Appointments from Supabase
   const [appointments, setAppointments] = useState<ClientAppointment[]>([]);
   const [isLoadingAppointments, setIsLoadingAppointments] = useState<boolean>(true);
 
-  // VIP / Loyalty state from Supabase
+  // VIP / Loyalty, Subscriptions & Active Coupons state from Supabase
   const [loyaltyPoints, setLoyaltyPoints] = useState<number>(0);
   const [loyaltyCashback, setLoyaltyCashback] = useState<number>(0);
+  const [clientSubscriptions, setClientSubscriptions] = useState<
+    Array<{
+      id: string;
+      planName: string;
+      status: string;
+      sessionsUsed: number;
+      sessionsTotal: number;
+      nextBillingDate: string;
+      price: number;
+    }>
+  >([]);
+  const [activeCoupons, setActiveCoupons] = useState<
+    Array<{ id: string; code: string; type: string; value: number; validUntil: string }>
+  >([]);
 
-  // Load Client Loyalty from Supabase
+  // Load Client Loyalty, Subscriptions & Active Coupons from Supabase
   useEffect(() => {
-    async function loadLoyalty() {
-      if (!currentTenant?.id || !clientProfile?.id) {
+    async function loadClubData() {
+      if (!currentTenant?.id) {
         setLoyaltyPoints(0);
         setLoyaltyCashback(0);
+        setClientSubscriptions([]);
+        setActiveCoupons([]);
         return;
       }
+
+      // 1. Active coupons of this establishment
+      try {
+        const { data: couponRows } = await supabase
+          .from('marketing_coupons')
+          .select('id, code, type, value, valid_until')
+          .eq('tenant_id', currentTenant.id)
+          .eq('status', 'Ativo')
+          .order('created_at', { ascending: false });
+
+        setActiveCoupons(
+          (couponRows || []).map((c: any) => ({
+            id: c.id,
+            code: c.code,
+            type: c.type || 'percentual',
+            value: Number(c.value) || 0,
+            validUntil: c.valid_until || '',
+          }))
+        );
+      } catch {
+        setActiveCoupons([]);
+      }
+
+      if (!clientProfile?.id) {
+        setLoyaltyPoints(0);
+        setLoyaltyCashback(0);
+        setClientSubscriptions([]);
+        return;
+      }
+
+      // 2. Client Loyalty balance
       try {
         const { data, error } = await supabase
           .from('loyalty_accounts')
@@ -362,12 +381,38 @@ export const ClientPortal: React.FC = () => {
           setLoyaltyPoints(0);
           setLoyaltyCashback(0);
         }
-      } catch (e) {
+      } catch {
         setLoyaltyPoints(0);
         setLoyaltyCashback(0);
       }
+
+      // 3. Client Subscriptions
+      try {
+        const { data: subRows } = await supabase
+          .from('client_subscriptions')
+          .select('id, status, sessions_used, next_billing_date, subscription_plans(name, price, max_sessions_per_month)')
+          .eq('tenant_id', currentTenant.id)
+          .eq('client_id', clientProfile.id)
+          .order('created_at', { ascending: false });
+
+        setClientSubscriptions(
+          (subRows || []).map((row: any) => ({
+            id: row.id,
+            planName: row.subscription_plans?.name || 'Plano Ativo',
+            status: row.status || 'Ativo',
+            sessionsUsed: Number(row.sessions_used) || 0,
+            sessionsTotal: Number(row.subscription_plans?.max_sessions_per_month) || 0,
+            nextBillingDate: row.next_billing_date
+              ? new Date(row.next_billing_date).toLocaleDateString('pt-BR')
+              : '—',
+            price: Number(row.subscription_plans?.price) || 0,
+          }))
+        );
+      } catch {
+        setClientSubscriptions([]);
+      }
     }
-    loadLoyalty();
+    loadClubData();
   }, [currentTenant?.id, clientProfile?.id]);
 
   // Load Real Client Appointments from Supabase
@@ -451,31 +496,35 @@ export const ClientPortal: React.FC = () => {
     };
   }, [currentTenant?.id, loadClientAppointments]);
 
+  // Available dates and slots for booking
+  const availableDates = useMemo(
+    () =>
+      Array.from({ length: 7 }).map((_, i) => {
+        const d = new Date();
+        d.setDate(d.getDate() + i);
+        const dayLabel = i === 0 ? 'Hoje' : i === 1 ? 'Amanhã' : d.toLocaleDateString('pt-BR', { weekday: 'short' });
+        const formattedDate = d.toLocaleDateString('pt-BR', { day: '2-digit', month: 'short' });
+        return {
+          label: dayLabel,
+          date: formattedDate,
+          isoDate: d.toISOString().split('T')[0],
+          full: `${dayLabel}, ${formattedDate}`,
+          isToday: i === 0,
+        };
+      }),
+    []
+  );
+
   // Booking Flow State inside the portal
   const [bookingService, setBookingService] = useState<ServiceItem | null>(null);
   const [bookingProf, setBookingProf] = useState<string>('any');
-  const [bookingDate, setBookingDate] = useState<string>('Amanhã, 25 Out');
+  const [bookingDate, setBookingDate] = useState<string>(() => availableDates[0]?.full || '');
   const [bookingTime, setBookingTime] = useState<string>('15:00');
   const [bookingNotes, setBookingNotes] = useState<string>('');
   const [selectedCategory, setSelectedCategory] = useState<string>('todos');
   const [bookingSuccessModal, setBookingSuccessModal] = useState<ClientAppointment | null>(null);
   const [isSubmittingBooking, setIsSubmittingBooking] = useState<boolean>(false);
   const [bookingErrorMessage, setBookingErrorMessage] = useState<string | null>(null);
-
-  // Available dates and slots for booking
-  const availableDates = Array.from({ length: 7 }).map((_, i) => {
-    const d = new Date();
-    d.setDate(d.getDate() + i);
-    const dayLabel = i === 0 ? 'Hoje' : i === 1 ? 'Amanhã' : d.toLocaleDateString('pt-BR', { weekday: 'short' });
-    const formattedDate = d.toLocaleDateString('pt-BR', { day: '2-digit', month: 'short' });
-    return {
-      label: dayLabel,
-      date: formattedDate,
-      isoDate: d.toISOString().split('T')[0],
-      full: `${dayLabel}, ${formattedDate}`,
-      isToday: i === 0,
-    };
-  });
 
   const selectedPortalDay = availableDates.find((d) => d.full === bookingDate) || availableDates[0];
 
@@ -518,7 +567,7 @@ export const ClientPortal: React.FC = () => {
       const saved = await createAppointmentInSupabase({
         tenantId: currentTenant.id,
         clientName: clientName,
-        clientPhone: clientPhone || '(11) 99999-9999',
+        clientPhone: clientPhone || '',
         clientId: clientProfile?.id,
         serviceId: bookingService.id,
         service: bookingService.name,
@@ -552,8 +601,9 @@ export const ClientPortal: React.FC = () => {
         setAppointments((prev) =>
           prev.map((a) => (a.id === id ? { ...a, status: 'CANCELADO' as const } : a))
         );
-      } catch (err) {
-        console.warn('Erro ao cancelar agendamento:', err);
+      } catch (err: any) {
+        console.error('Erro ao cancelar agendamento:', err);
+        window.alert(err?.message || 'Não foi possível cancelar o agendamento no banco de dados.');
       }
     }
   };
@@ -563,8 +613,9 @@ export const ClientPortal: React.FC = () => {
       try {
         await deleteAppointmentInSupabase(id);
         setAppointments((prev) => prev.filter((a) => a.id !== id));
-      } catch (err) {
-        console.warn('Erro ao excluir agendamento:', err);
+      } catch (err: any) {
+        console.error('Erro ao excluir agendamento:', err);
+        window.alert(err?.message || 'Não foi possível excluir o agendamento do banco de dados.');
       }
     }
   };
@@ -603,8 +654,8 @@ export const ClientPortal: React.FC = () => {
   const activeAppointments = tenantAppointments.filter((a) => a.status === 'CONFIRMADO' || a.status === 'PENDENTE');
   const pastAppointments = tenantAppointments.filter((a) => a.status === 'CONCLUIDO' || a.status === 'CANCELADO');
 
-  // WhatsApp clean link
-  const tenantPhoneClean = (currentTenant.ownerPhone || '5511999999999').replace(/\D/g, '');
+  // WhatsApp clean link (somente se a empresa tiver telefone cadastrado)
+  const tenantPhoneClean = (currentTenant.ownerPhone || currentTenant.settings?.whatsapp || '').replace(/\D/g, '');
 
   // IF CLIENT IS NOT LOGGED IN: Render 100% White-Label Client Login / Registration Screen!
   if (!user) {
@@ -973,15 +1024,17 @@ export const ClientPortal: React.FC = () => {
                       >
                         Cancelar
                       </button>
-                      <a
-                        href={`https://wa.me/${tenantPhoneClean}?text=Ol%C3%A1%2C%20gostaria%20de%20tirar%20d%C3%BAvidas%20sobre%20meu%20agendamento%20${apt.code}`}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="px-3 py-1.5 rounded-lg bg-emerald-50 text-emerald-700 hover:bg-emerald-100 text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
-                      >
-                        <span className="material-symbols-outlined text-[1rem]">chat</span>
-                        <span>WhatsApp da Empresa</span>
-                      </a>
+                      {tenantPhoneClean && (
+                        <a
+                          href={`https://wa.me/${tenantPhoneClean}?text=Ol%C3%A1%2C%20gostaria%20de%20tirar%20d%C3%BAvidas%20sobre%20meu%20agendamento%20${apt.code}`}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="px-3 py-1.5 rounded-lg bg-emerald-50 text-emerald-700 hover:bg-emerald-100 text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
+                        >
+                          <span className="material-symbols-outlined text-[1rem]">chat</span>
+                          <span>WhatsApp da Empresa</span>
+                        </a>
+                      )}
                     </div>
                   </div>
                 ))}
@@ -1240,30 +1293,90 @@ export const ClientPortal: React.FC = () => {
               </div>
             </div>
 
-            {/* Cupons Ativos do Estabelecimento */}
+            {/* Minhas Assinaturas no Clube */}
             <div>
               <h4 className="text-xs font-bold uppercase tracking-wider text-slate-400 px-1 mb-2.5">
-                Cupons Exclusivos de {currentTenant.name.split('-')[0].trim()}
+                Minha Assinatura no Clube
               </h4>
-              <div className="space-y-2">
-                <div className="bg-white border border-dashed border-slate-300 rounded-xl p-3.5 flex items-center justify-between shadow-xs">
-                  <div className="flex items-center gap-3">
-                    <div
-                      className="w-9 h-9 rounded-lg flex items-center justify-center font-bold text-xs"
-                      style={{ backgroundColor: `${primaryColor}15`, color: primaryColor }}
-                    >
-                      15%
-                    </div>
-                    <div>
-                      <p className="text-xs font-bold text-slate-900">PRIMEIRA15</p>
-                      <p className="text-[0.6875rem] text-slate-500">15% de desconto no seu atendimento</p>
-                    </div>
-                  </div>
-                  <span className="px-2 py-1 rounded-md bg-emerald-50 text-emerald-700 text-[0.625rem] font-bold">
-                    Disponível
-                  </span>
+              {clientSubscriptions.length === 0 ? (
+                <div className="bg-white border border-slate-200 rounded-xl p-4 text-center text-xs text-slate-500 shadow-xs">
+                  Você ainda não possui um plano de assinatura ativo em <b>{currentTenant.name}</b>.
                 </div>
-              </div>
+              ) : (
+                <div className="space-y-2">
+                  {clientSubscriptions.map((sub) => (
+                    <div
+                      key={sub.id}
+                      className="bg-white border border-slate-200 rounded-xl p-3.5 flex items-center justify-between shadow-xs"
+                    >
+                      <div>
+                        <p className="text-xs font-bold text-slate-900">{sub.planName}</p>
+                        <p className="text-[0.6875rem] text-slate-500">
+                          Sessões usadas: <b>{sub.sessionsUsed}</b>
+                          {sub.sessionsTotal > 0 ? ` de ${sub.sessionsTotal}` : ''} &bull; Próx. renovação: {sub.nextBillingDate}
+                        </p>
+                      </div>
+                      <span
+                        className={`px-2 py-1 rounded-md text-[0.625rem] font-bold ${
+                          sub.status === 'Ativo'
+                            ? 'bg-emerald-50 text-emerald-700'
+                            : 'bg-amber-50 text-amber-700'
+                        }`}
+                      >
+                        {sub.status}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Cupons Ativos Reais do Estabelecimento */}
+            <div>
+              <h4 className="text-xs font-bold uppercase tracking-wider text-slate-400 px-1 mb-2.5">
+                Cupons Disponíveis em {currentTenant.name.split('-')[0].trim()}
+              </h4>
+              {activeCoupons.length === 0 ? (
+                <div className="bg-white border border-dashed border-slate-200 rounded-xl p-4 text-center text-xs text-slate-500 shadow-xs">
+                  Nenhum cupom promocional ativo no momento.
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  {activeCoupons.map((coupon) => (
+                    <div
+                      key={coupon.id}
+                      className="bg-white border border-dashed border-slate-300 rounded-xl p-3.5 flex items-center justify-between shadow-xs"
+                    >
+                      <div className="flex items-center gap-3">
+                        <div
+                          className="px-2.5 h-9 rounded-lg flex items-center justify-center font-bold text-xs"
+                          style={{ backgroundColor: `${primaryColor}15`, color: primaryColor }}
+                        >
+                          {coupon.type === 'percentual' ? `${coupon.value}%` : `R$ ${coupon.value.toFixed(0)}`}
+                        </div>
+                        <div>
+                          <p className="text-xs font-bold font-mono text-slate-900">{coupon.code}</p>
+                          <p className="text-[0.6875rem] text-slate-500">
+                            {coupon.type === 'percentual'
+                              ? `${coupon.value}% de desconto no atendimento`
+                              : `R$ ${coupon.value.toFixed(2)} de desconto no atendimento`}
+                            {coupon.validUntil ? ` • Válido até ${coupon.validUntil}` : ''}
+                          </p>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          navigator.clipboard?.writeText(coupon.code);
+                        }}
+                        className="px-2.5 py-1 rounded-md bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-[0.625rem] font-bold cursor-pointer"
+                      >
+                        Copiar
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
         )}

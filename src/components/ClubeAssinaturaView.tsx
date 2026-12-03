@@ -8,7 +8,7 @@ import {
   fetchClientSubscriptions,
   createClientSubscription,
   updateClientSubscriptionSession,
-  getDefaultPlansForTenant,
+  deleteClientSubscription,
 } from '../services/subscriptionService';
 
 interface ClubeAssinaturaViewProps {
@@ -26,81 +26,38 @@ export const ClubeAssinaturaView: React.FC<ClubeAssinaturaViewProps> = ({
   onTriggerToast,
   onOpenWhatsAppChat,
 }) => {
-  const { activeTenant, updateTenant } = useTenant();
+  const { activeTenant } = useTenant();
   const [activeTab, setActiveTab] = useState<'assinantes' | 'planos'>('assinantes');
   const [filterStatus, setFilterStatus] = useState<string>('todos');
 
-  // Dynamic initial plans with multi-layer persistence (Supabase + localStorage + context)
-  const [plans, setPlans] = useState<SubscriptionPlan[]>(() => {
-    if (activeTenant?.settings && Array.isArray((activeTenant.settings as any).subscriptionPlans) && (activeTenant.settings as any).subscriptionPlans.length > 0) {
-      return (activeTenant.settings as any).subscriptionPlans;
-    }
-    if (activeTenant?.id) {
-      try {
-        const raw = localStorage.getItem(`subscription_plans_${activeTenant.id}`);
-        if (raw) {
-          const parsed = JSON.parse(raw);
-          if (Array.isArray(parsed) && parsed.length > 0) return parsed;
-        }
-      } catch {}
-    }
-    return getDefaultPlansForTenant(activeTenant?.id || 'default', activeTenant?.type);
-  });
+  const [plans, setPlans] = useState<SubscriptionPlan[]>([]);
+  const [subscribers, setSubscribers] = useState<ClientSubscription[]>([]);
 
-  // Dynamic subscribers with multi-layer persistence
-  const [subscribers, setSubscribers] = useState<ClientSubscription[]>(() => {
-    if (activeTenant?.settings && Array.isArray((activeTenant.settings as any).clientSubscriptions) && (activeTenant.settings as any).clientSubscriptions.length > 0) {
-      return (activeTenant.settings as any).clientSubscriptions;
-    }
-    if (activeTenant?.id) {
-      try {
-        const raw = localStorage.getItem(`client_subscriptions_${activeTenant.id}`);
-        if (raw) {
-          const parsed = JSON.parse(raw);
-          if (Array.isArray(parsed) && parsed.length > 0) return parsed;
-        }
-      } catch {}
-    }
-    if (clients.length > 0) {
-      const defaultPlans = getDefaultPlansForTenant(activeTenant?.id || 'default', activeTenant?.type);
-      return clients.slice(0, Math.min(2, clients.length)).map((c, idx) => {
-        const plan = defaultPlans[idx % defaultPlans.length];
-        return {
-          id: `sub-real-${c.id}`,
-          clientId: c.id,
-          clientName: c.name,
-          clientPhone: c.phone || '+55 11 99999-9999',
-          planId: plan.id,
-          planName: plan.name,
-          price: plan.price,
-          status: 'Ativo',
-          paymentMethod: idx === 0 ? 'Cartão de Crédito Recorrente' : 'PIX Recorrente',
-          startDate: '01 deste mês',
-          nextBillingDate: 'Em 30 dias',
-          sessionsUsed: 1,
-          sessionsTotal: plan.maxSessionsPerMonth,
-        };
-      });
-    }
-    return [];
-  });
-
-  // Load and sync plans and subscriptions from Supabase and Storage
+  // Load plans and subscriptions strictly from Supabase
   useEffect(() => {
-    if (!activeTenant?.id) return;
+    if (!activeTenant?.id) {
+      setPlans([]);
+      setSubscribers([]);
+      return;
+    }
     let isMounted = true;
 
-    fetchSubscriptionPlans(activeTenant.id, activeTenant.type).then((remotePlans) => {
-      if (isMounted && remotePlans && remotePlans.length > 0) {
-        setPlans(remotePlans);
-      }
-    });
-
-    fetchClientSubscriptions(activeTenant.id).then((remoteSubs) => {
-      if (isMounted && remoteSubs && remoteSubs.length > 0) {
-        setSubscribers(remoteSubs);
-      }
-    });
+    Promise.all([
+      fetchSubscriptionPlans(activeTenant.id, activeTenant.type),
+      fetchClientSubscriptions(activeTenant.id),
+    ])
+      .then(([remotePlans, remoteSubs]) => {
+        if (!isMounted) return;
+        setPlans(remotePlans || []);
+        setSubscribers(remoteSubs || []);
+        if (remotePlans && remotePlans.length > 0) {
+          setNewSubPlanId((prev) => prev || remotePlans[0].id);
+        }
+      })
+      .catch((err) => {
+        console.error('Erro ao carregar Clube de Assinatura:', err);
+        if (isMounted) onTriggerToast('Erro ao carregar dados do Clube de Assinatura.');
+      });
 
     return () => {
       isMounted = false;
@@ -149,13 +106,17 @@ export const ClubeAssinaturaView: React.FC<ClubeAssinaturaViewProps> = ({
     }
 
     const newUsed = sub.sessionsUsed + 1;
-    setSubscribers((prev) =>
-      prev.map((s) => (s.id === subId ? { ...s, sessionsUsed: newUsed } : s))
-    );
-
     if (!activeTenant?.id) return;
-    await updateClientSubscriptionSession(subId, newUsed, activeTenant.id);
-    onTriggerToast(`Sessão consumida para ${sub.clientName}! (${newUsed} de ${sub.sessionsTotal === 999 ? '∞' : sub.sessionsTotal})`);
+
+    try {
+      await updateClientSubscriptionSession(subId, newUsed, activeTenant.id);
+      setSubscribers((prev) =>
+        prev.map((s) => (s.id === subId ? { ...s, sessionsUsed: newUsed } : s))
+      );
+      onTriggerToast(`Sessão consumida para ${sub.clientName}! (${newUsed} de ${sub.sessionsTotal === 999 ? '∞' : sub.sessionsTotal})`);
+    } catch (err: any) {
+      onTriggerToast(err?.message || 'Erro ao registrar consumo de sessão no banco de dados.');
+    }
   };
 
   const handleNotifyOverdueWhatsApp = (sub: ClientSubscription) => {
@@ -183,38 +144,29 @@ export const ClubeAssinaturaView: React.FC<ClubeAssinaturaViewProps> = ({
       isPopular: false,
     };
 
-    const createdPlan = await createSubscriptionPlan(planToSave, activeTenant.id);
-    const updatedPlans = [createdPlan, ...plans.filter((p) => p.id !== createdPlan.id)];
-    setPlans(updatedPlans);
-
-    updateTenant(activeTenant.id, {
-      settings: {
-        ...activeTenant.settings,
-        subscriptionPlans: updatedPlans,
-      } as any,
-    }).catch(() => {});
-
-    setIsNewPlanModalOpen(false);
-    setNewPlanName('');
-    setNewPlanPrice('');
-    setNewPlanDesc('');
-    onTriggerToast(`Plano "${createdPlan.name}" criado e salvo com sucesso!`);
+    try {
+      const createdPlan = await createSubscriptionPlan(planToSave, activeTenant.id);
+      setPlans((prev) => [createdPlan, ...prev.filter((p) => p.id !== createdPlan.id)]);
+      setNewSubPlanId((prev) => prev || createdPlan.id);
+      setIsNewPlanModalOpen(false);
+      setNewPlanName('');
+      setNewPlanPrice('');
+      setNewPlanDesc('');
+      onTriggerToast(`Plano "${createdPlan.name}" salvo no banco de dados!`);
+    } catch (err: any) {
+      onTriggerToast(err?.message || 'Erro ao salvar plano no banco de dados.');
+    }
   };
 
   const handleDeletePlan = async (planId: string, planName: string) => {
     if (!activeTenant?.id) return;
-    await deleteSubscriptionPlan(planId, activeTenant.id, planName);
-    const updated = plans.filter((p) => p.id !== planId);
-    setPlans(updated);
-
-    updateTenant(activeTenant.id, {
-      settings: {
-        ...activeTenant.settings,
-        subscriptionPlans: updated,
-      } as any,
-    }).catch(() => {});
-
-    onTriggerToast(`Plano "${planName}" removido com sucesso!`);
+    try {
+      await deleteSubscriptionPlan(planId, activeTenant.id, planName);
+      setPlans((prev) => prev.filter((p) => p.id !== planId));
+      onTriggerToast(`Plano "${planName}" removido com sucesso!`);
+    } catch (err: any) {
+      onTriggerToast(err?.message || 'Erro ao remover plano no banco de dados.');
+    }
   };
 
   const handleSelectClient = (clientId: string) => {
@@ -235,9 +187,13 @@ export const ClubeAssinaturaView: React.FC<ClubeAssinaturaViewProps> = ({
     if (!activeTenant?.id) return;
 
     const planObj = plans.find((p) => p.id === newSubPlanId) || plans[0];
+    if (!planObj) {
+      onTriggerToast('Cadastre um plano primeiro antes de vincular um assinante.');
+      return;
+    }
 
     const subToSave = {
-      clientId: selectedClientId || `c-${Date.now()}`,
+      clientId: selectedClientId || '',
       clientName: newSubClientName,
       clientPhone: newSubClientPhone,
       planId: planObj.id,
@@ -251,40 +207,25 @@ export const ClubeAssinaturaView: React.FC<ClubeAssinaturaViewProps> = ({
       sessionsTotal: planObj.maxSessionsPerMonth,
     };
 
-    const createdSub = await createClientSubscription(subToSave, activeTenant.id);
-    const updatedSubs = [createdSub, ...subscribers.filter((s) => s.id !== createdSub.id)];
-    setSubscribers(updatedSubs);
-
-    if (activeTenant?.id) {
-      updateTenant(activeTenant.id, {
-        settings: {
-          ...activeTenant.settings,
-          clientSubscriptions: updatedSubs,
-        } as any,
-      }).catch(() => {});
+    try {
+      const createdSub = await createClientSubscription(subToSave, activeTenant.id);
+      setSubscribers((prev) => [createdSub, ...prev.filter((s) => s.id !== createdSub.id)]);
+      setIsNewSubscriberModalOpen(false);
+      onTriggerToast(`Assinatura de ${createdSub.clientName} ativada e salva no banco!`);
+    } catch (err: any) {
+      onTriggerToast(err?.message || 'Erro ao ativar assinatura no banco de dados.');
     }
-
-    setIsNewSubscriberModalOpen(false);
-    onTriggerToast(`Assinatura de ${createdSub.clientName} ativada no plano ${planObj.name}!`);
   };
 
-  const handleDeleteSubscriber = (subId: string, clientName: string) => {
-    const updated = subscribers.filter((s) => s.id !== subId);
-    setSubscribers(updated);
-
-    if (activeTenant?.id) {
-      try {
-        localStorage.setItem(`client_subscriptions_${activeTenant.id}`, JSON.stringify(updated));
-      } catch {}
-      updateTenant(activeTenant.id, {
-        settings: {
-          ...activeTenant.settings,
-          clientSubscriptions: updated,
-        } as any,
-      }).catch(() => {});
+  const handleDeleteSubscriber = async (subId: string, clientName: string) => {
+    if (!activeTenant?.id) return;
+    try {
+      await deleteClientSubscription(subId, activeTenant.id);
+      setSubscribers((prev) => prev.filter((s) => s.id !== subId));
+      onTriggerToast(`Assinatura de ${clientName} removida do banco de dados.`);
+    } catch (err: any) {
+      onTriggerToast(err?.message || 'Erro ao remover assinatura do banco de dados.');
     }
-
-    onTriggerToast(`Assinatura de ${clientName} removida.`);
   };
 
   return (

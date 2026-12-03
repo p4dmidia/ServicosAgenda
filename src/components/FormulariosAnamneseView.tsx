@@ -13,9 +13,10 @@ import {
 import {
   getTenantCustomForms,
   saveTenantCustomForms,
+  upsertCustomFormInSupabase,
+  deleteCustomFormInSupabase,
   getDefaultFormTemplates,
   getTenantFormSubmissions,
-  saveFormSubmission,
 } from '../services/formService';
 
 const PT_FIELD_LABELS: Record<string, string> = {
@@ -193,6 +194,10 @@ export const FormulariosAnamneseView: React.FC<FormulariosAnamneseViewProps> = (
         setForms(loadedForms);
         setSubmissions(loadedSubs);
       })
+      .catch((err: any) => {
+        console.error('Erro ao carregar formulários e prontuários:', err);
+        onTriggerToast(err?.message || 'Erro ao carregar formulários do banco de dados.');
+      })
       .finally(() => setIsLoading(false));
   }, [activeTenant?.id, services]);
 
@@ -216,29 +221,29 @@ export const FormulariosAnamneseView: React.FC<FormulariosAnamneseViewProps> = (
     };
   }, [activeTenant?.id]);
 
-  // Restore Default Templates (Botox, Laser, Anamnese Geral)
-  const handleRestoreDefaults = () => {
+  // Restore Default Templates (Botox, Laser) saving real rows to Supabase
+  const handleRestoreDefaults = async () => {
     if (!activeTenant?.id) return;
     if (
       window.confirm(
-        'Deseja carregar os modelos de fábrica (Ficha de Toxina Botulínica com Dados de Produto e Ficha de Depilação a Laser)? Seus formulários atuais serão mantidos ou complementados.'
+        'Deseja carregar os modelos de fábrica (Toxina Botulínica e Depilação a Laser) e salvá-los no banco de dados?'
       )
     ) {
-      const defaults = getDefaultFormTemplates(activeTenant.id, services);
-      const merged = [...forms];
-
-      defaults.forEach((def) => {
-        const idx = merged.findIndex((f) => f.category === def.category);
-        if (idx >= 0) {
-          merged[idx] = def;
-        } else {
-          merged.push(def);
+      try {
+        const defaults = getDefaultFormTemplates(activeTenant.id, services);
+        const toCreate = defaults.filter(
+          (def) => !forms.some((existing) => existing.category === def.category)
+        );
+        if (toCreate.length === 0) {
+          onTriggerToast('Os modelos padrão já estão cadastrados.');
+          return;
         }
-      });
-
-      setForms(merged);
-      saveTenantCustomForms(activeTenant.id, merged);
-      onTriggerToast('Modelos de Toxina Botulínica e Depilação a Laser carregados com sucesso!');
+        const savedNew = await saveTenantCustomForms(activeTenant.id, toCreate);
+        setForms((prev) => [...savedNew, ...prev]);
+        onTriggerToast('Modelos clínicos salvos no banco de dados com sucesso!');
+      } catch (err: any) {
+        onTriggerToast(err?.message || 'Erro ao salvar modelos no banco de dados.');
+      }
     }
   };
 
@@ -300,39 +305,50 @@ export const FormulariosAnamneseView: React.FC<FormulariosAnamneseViewProps> = (
   };
 
   // Toggle Form Active/Inactive
-  const handleToggleActive = (formId: string) => {
+  const handleToggleActive = async (formId: string) => {
     if (!activeTenant?.id) return;
-    const updated = forms.map((f) => (f.id === formId ? { ...f, active: !f.active } : f));
-    setForms(updated);
-    saveTenantCustomForms(activeTenant.id, updated);
-    onTriggerToast('Status do formulário atualizado.');
+    const target = forms.find((f) => f.id === formId);
+    if (!target) return;
+    try {
+      const saved = await upsertCustomFormInSupabase(activeTenant.id, { ...target, active: !target.active });
+      setForms((prev) => prev.map((f) => (f.id === formId ? saved : f)));
+      onTriggerToast('Status do formulário atualizado no banco de dados.');
+    } catch (err: any) {
+      onTriggerToast(err?.message || 'Erro ao atualizar status do formulário.');
+    }
   };
 
   // Delete Form
-  const handleDeleteForm = (formId: string) => {
+  const handleDeleteForm = async (formId: string) => {
     if (!activeTenant?.id) return;
     if (window.confirm('Tem certeza de que deseja excluir este formulário?')) {
-      const updated = forms.filter((f) => f.id !== formId);
-      setForms(updated);
-      saveTenantCustomForms(activeTenant.id, updated);
-      onTriggerToast('Formulário excluído com sucesso.');
+      try {
+        await deleteCustomFormInSupabase(activeTenant.id, formId);
+        setForms((prev) => prev.filter((f) => f.id !== formId));
+        onTriggerToast('Formulário excluído do banco de dados.');
+      } catch (err: any) {
+        onTriggerToast(err?.message || 'Erro ao excluir formulário.');
+      }
     }
   };
 
   // Duplicate Form
-  const handleDuplicateForm = (form: CustomForm) => {
+  const handleDuplicateForm = async (form: CustomForm) => {
     if (!activeTenant?.id) return;
-    const copy: CustomForm = {
-      ...JSON.parse(JSON.stringify(form)),
-      id: `form-${Date.now()}`,
-      title: `${form.title} (Cópia)`,
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-    };
-    const updated = [copy, ...forms];
-    setForms(updated);
-    saveTenantCustomForms(activeTenant.id, updated);
-    onTriggerToast(`Cópia criada: "${copy.title}"`);
+    try {
+      const copy: CustomForm = {
+        ...JSON.parse(JSON.stringify(form)),
+        id: '',
+        title: `${form.title} (Cópia)`,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      };
+      const saved = await upsertCustomFormInSupabase(activeTenant.id, copy);
+      setForms((prev) => [saved, ...prev]);
+      onTriggerToast(`Cópia salva no banco: "${saved.title}"`);
+    } catch (err: any) {
+      onTriggerToast(err?.message || 'Erro ao duplicar formulário.');
+    }
   };
 
   // Save in Builder
@@ -345,21 +361,18 @@ export const FormulariosAnamneseView: React.FC<FormulariosAnamneseViewProps> = (
 
     setIsSavingForm(true);
     try {
-      const existingIdx = forms.findIndex((f) => f.id === editingForm.id);
-      let updatedList: CustomForm[];
-      if (existingIdx >= 0) {
-        updatedList = forms.map((f) => (f.id === editingForm.id ? editingForm : f));
-      } else {
-        updatedList = [editingForm, ...forms];
-      }
-
-      setForms(updatedList);
-      await saveTenantCustomForms(activeTenant.id, updatedList);
-      onTriggerToast(`Formulário "${editingForm.title}" salvo com sucesso!`);
+      const saved = await upsertCustomFormInSupabase(activeTenant.id, editingForm);
+      setForms((prev) => {
+        const exists = prev.some((f) => f.id === saved.id || f.id === editingForm.id);
+        return exists
+          ? prev.map((f) => (f.id === saved.id || f.id === editingForm.id ? saved : f))
+          : [saved, ...prev];
+      });
+      onTriggerToast(`Formulário "${saved.title}" salvo no banco de dados!`);
       setActiveTab('lista');
       setEditingForm(null);
-    } catch (err) {
-      onTriggerToast('Erro ao salvar formulário.');
+    } catch (err: any) {
+      onTriggerToast(err?.message || 'Erro ao salvar formulário no banco de dados.');
     } finally {
       setIsSavingForm(false);
     }

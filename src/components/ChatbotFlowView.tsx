@@ -2,16 +2,18 @@ import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { useTenant } from '../context/TenantContext';
 import { updateZapiWebhookReceived } from '../services/zapiService';
 import {
+  fetchChatbotFlowFromSupabase,
+  upsertChatbotFlowInSupabase,
+} from '../services/chatbotService';
+import {
   ChatbotFlowConfig,
   ChatbotNode,
   ChatbotNodeType,
   ChatbotButton,
-  Appointment,
 } from '../types';
 
 interface ChatbotFlowViewProps {
   onTriggerToast: (msg: string) => void;
-  onAddAppointment?: (apt: Appointment) => void;
 }
 
 interface SimulatorMessage {
@@ -32,7 +34,7 @@ const createDefaultFlow = (tenantName: string, slug: string): ChatbotFlowConfig 
   return {
     enabled: true,
     botName: 'Assistente Virtual',
-    simulatedConversationsCount: 184,
+    simulatedConversationsCount: 0,
     fallbackMessage: 'Desculpe, não entendi essa opção. Por favor, escolha uma das opções do menu ou digite "atendente" para falar com nossa equipe.',
     humanHandoffPhone: '+55 11 99999-9999',
     nodes: [
@@ -127,19 +129,11 @@ export const ChatbotFlowView: React.FC<ChatbotFlowViewProps> = ({
 }) => {
   const { activeTenant, updateTenant } = useTenant();
 
-  // Load flow from tenant settings or localStorage
+  // Load flow from Supabase (chatbot_flows / activeTenant.settings) — zero localStorage
   const [flowConfig, setFlowConfig] = useState<ChatbotFlowConfig>(() => {
     if (activeTenant?.settings?.chatbotFlow?.nodes?.length) {
       return activeTenant.settings.chatbotFlow;
     }
-    const tenantKey = `chatbot_flow_${activeTenant?.id || 'default'}`;
-    try {
-      const local = localStorage.getItem(tenantKey);
-      if (local) {
-        const parsed = JSON.parse(local);
-        if (parsed?.nodes?.length) return parsed;
-      }
-    } catch (e) {}
     return createDefaultFlow(activeTenant?.name || 'nossa empresa', activeTenant?.slug || 'empresa');
   });
 
@@ -197,24 +191,31 @@ export const ChatbotFlowView: React.FC<ChatbotFlowViewProps> = ({
 
   const canvasRef = useRef<HTMLDivElement>(null);
 
-  // Sync state if tenant changes
+  // Sync state from Supabase chatbot_flows when tenant changes
   useEffect(() => {
-    if (activeTenant?.settings?.chatbotFlow?.nodes?.length) {
-      setFlowConfig(activeTenant.settings.chatbotFlow);
-    } else {
-      const tenantKey = `chatbot_flow_${activeTenant?.id || 'default'}`;
-      try {
-        const local = localStorage.getItem(tenantKey);
-        if (local) {
-          const parsed = JSON.parse(local);
-          if (parsed?.nodes?.length) {
-            setFlowConfig(parsed);
-            return;
-          }
+    if (!activeTenant?.id) return;
+    let cancelled = false;
+
+    fetchChatbotFlowFromSupabase(activeTenant.id)
+      .then((dbFlow) => {
+        if (cancelled) return;
+        if (dbFlow && dbFlow.nodes.length > 0) {
+          setFlowConfig(dbFlow);
+        } else if (activeTenant.settings?.chatbotFlow?.nodes?.length) {
+          setFlowConfig(activeTenant.settings.chatbotFlow);
+        } else {
+          setFlowConfig(createDefaultFlow(activeTenant.name || 'nossa empresa', activeTenant.slug || 'empresa'));
         }
-      } catch (e) {}
-      setFlowConfig(createDefaultFlow(activeTenant?.name || 'nossa empresa', activeTenant?.slug || 'empresa'));
-    }
+      })
+      .catch((err: any) => {
+        if (cancelled) return;
+        console.error('Erro ao carregar fluxo do chatbot:', err);
+        onTriggerToast(err?.message || 'Erro ao carregar fluxo do chatbot do banco de dados.');
+      });
+
+    return () => {
+      cancelled = true;
+    };
   }, [activeTenant?.id, activeTenant?.name, activeTenant?.slug]);
 
   // Selected Node in Editor
@@ -222,25 +223,25 @@ export const ChatbotFlowView: React.FC<ChatbotFlowViewProps> = ({
     return flowConfig.nodes.find((n) => n.id === selectedNodeId) || null;
   }, [flowConfig.nodes, selectedNodeId]);
 
-  // Save Flow
+  // Save Flow directly in Supabase (chatbot_flows + tenants.settings.chatbotFlow)
   const handleSaveFlow = async () => {
     if (!activeTenant) return;
     setIsSaving(true);
     try {
-      const tenantKey = `chatbot_flow_${activeTenant.id}`;
-      localStorage.setItem(tenantKey, JSON.stringify(flowConfig));
+      const savedFlow = await upsertChatbotFlowInSupabase(activeTenant.id, flowConfig);
 
       await updateTenant(activeTenant.id, {
         settings: {
           ...activeTenant.settings,
-          chatbotFlow: flowConfig,
+          chatbotFlow: savedFlow,
         },
       });
 
-      onTriggerToast(`Fluxo do Chatbot para "${activeTenant.name}" salvo com sucesso!`);
-    } catch (err) {
+      setFlowConfig(savedFlow);
+      onTriggerToast(`Fluxo do Chatbot para "${activeTenant.name}" salvo no banco de dados!`);
+    } catch (err: any) {
       console.error(err);
-      onTriggerToast('Erro ao persistir fluxo do chatbot.');
+      onTriggerToast(err?.message || 'Erro ao persistir fluxo do chatbot no banco de dados.');
     } finally {
       setIsSaving(false);
     }

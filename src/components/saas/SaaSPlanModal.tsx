@@ -1,6 +1,11 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useTenant } from '../../context/TenantContext';
 import { generatePixCopiaECola, getPixQrCodeImageUrl } from '../../services/pixGeneratorService';
+import {
+  SaasInvoiceItem,
+  fetchSaasInvoicesFromSupabase,
+  createPendingSaasInvoiceInSupabase,
+} from '../../services/saasBillingService';
 
 interface SaaSPlanModalProps {
   isOpen: boolean;
@@ -49,7 +54,7 @@ const SAAS_PLANS: SaaSPlan[] = [
     features: [
       'Tudo do Starter',
       'Automações Z-API Ilimitadas',
-      'Agente de IA no WhatsApp',
+      'Chatbot de Fluxo no WhatsApp',
       'Clube de Assinaturas & Fidelidade',
       'Multi-Unidades / Relatórios Avançados',
       'Split de Comissões por Profissional',
@@ -75,19 +80,42 @@ const SAAS_PLANS: SaaSPlan[] = [
 ];
 
 export const SaaSPlanModal: React.FC<SaaSPlanModalProps> = ({ isOpen, onClose, onTriggerToast }) => {
-  const { activeTenant, updateTenant } = useTenant();
+  const { activeTenant } = useTenant();
   const [billingCycle, setBillingCycle] = useState<'monthly' | 'yearly'>('monthly');
   const [selectedPlan, setSelectedPlan] = useState<SaaSPlan>(SAAS_PLANS[1]);
   const [isCheckoutStep, setIsCheckoutStep] = useState(false);
-  const [isActivating, setIsActivating] = useState(false);
+  const [isSubmittingInvoice, setIsSubmittingInvoice] = useState(false);
+  const [invoices, setInvoices] = useState<SaasInvoiceItem[]>([]);
+  const [isLoadingInvoices, setIsLoadingInvoices] = useState(false);
+
+  useEffect(() => {
+    if (!isOpen || !activeTenant?.id) return;
+    let cancelled = false;
+    setIsLoadingInvoices(true);
+    fetchSaasInvoicesFromSupabase(activeTenant.id)
+      .then((rows) => {
+        if (!cancelled) setInvoices(rows);
+      })
+      .catch((err) => {
+        console.warn('Erro ao carregar faturas SaaS:', err);
+      })
+      .finally(() => {
+        if (!cancelled) setIsLoadingInvoices(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, activeTenant?.id]);
 
   if (!isOpen || !activeTenant) return null;
 
   const currentPrice = billingCycle === 'yearly' ? selectedPlan.priceYearly : selectedPlan.priceMonthly;
+  const externalRef = `SUB-${activeTenant.id.slice(0, 8).toUpperCase()}-${selectedPlan.id.toUpperCase()}`;
 
   // Gerador de Pix da Plataforma para assinatura do SaaS
   const pixCopiaECola = generatePixCopiaECola({
-    pixKey: 'financeiro@servicosagenda.com', // Chave padrão da plataforma SaaS
+    pixKey: 'financeiro@servicosagenda.com',
     merchantName: 'SERVICOS AGENDA SAAS',
     merchantCity: 'SAO PAULO',
     amount: currentPrice,
@@ -98,37 +126,39 @@ export const SaaSPlanModal: React.FC<SaaSPlanModalProps> = ({ isOpen, onClose, o
   const qrCodeUrl = getPixQrCodeImageUrl(pixCopiaECola);
 
   const handleCopyPix = () => {
-    navigator.clipboard.writeText(pixCopiaECola);
+    navigator.clipboard?.writeText(pixCopiaECola);
     onTriggerToast('Código Pix Copia e Cola copiado com sucesso!');
   };
 
-  const handleConfirmSubscription = async () => {
-    setIsActivating(true);
+  // Registra fatura REAL pendente em public.saas_invoices (ativação ocorre após confirmação/aprovação do pagamento)
+  const handleCreatePendingInvoice = async () => {
+    setIsSubmittingInvoice(true);
     try {
-      // Atualiza o tenant para assinante ativo
-      const expires = new Date();
-      expires.setDate(expires.getDate() + (billingCycle === 'yearly' ? 365 : 30));
+      const created = await createPendingSaasInvoiceInSupabase({
+        tenantId: activeTenant.id,
+        planId: selectedPlan.id,
+        planName: selectedPlan.name,
+        amount: currentPrice,
+        billingCycle,
+        externalReference: externalRef,
+        pixCopyPaste: pixCopiaECola,
+      });
 
-      await updateTenant(activeTenant.id, {
-        subscriptionStatus: 'active',
-        currentPlan: selectedPlan.id,
-        subscriptionExpiresAt: expires.toISOString(),
-      } as any);
-
-      onTriggerToast(`🎉 Plano ${selectedPlan.name} ativado com sucesso para ${activeTenant.name}!`);
+      setInvoices((prev) => [created, ...prev]);
+      onTriggerToast(
+        `Fatura do plano ${selectedPlan.name} registrada como pendente! Assim que o pagamento for confirmado, o plano será ativado.`
+      );
       setIsCheckoutStep(false);
-      onClose();
-    } catch (err) {
-      onTriggerToast('Erro ao confirmar plano. Tente novamente.');
+    } catch (err: any) {
+      onTriggerToast(err?.message || 'Erro ao registrar fatura no banco de dados.');
     } finally {
-      setIsActivating(false);
+      setIsSubmittingInvoice(false);
     }
   };
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-in fade-in duration-150">
       <div className="bg-white rounded-3xl max-w-4xl w-full p-6 sm:p-8 shadow-2xl border border-slate-200 max-h-[90vh] overflow-y-auto flex flex-col gap-6">
-        
         {/* Header */}
         <div className="flex items-start justify-between pb-4 border-b border-slate-100">
           <div>
@@ -267,6 +297,61 @@ export const SaaSPlanModal: React.FC<SaaSPlanModalProps> = ({ isOpen, onClose, o
                 );
               })}
             </div>
+
+            {/* Histórico Real de Faturas SaaS da Empresa */}
+            <div className="pt-4 border-t border-slate-100">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-2.5">
+                Faturas da Assinatura ({invoices.length})
+              </h3>
+              {isLoadingInvoices ? (
+                <p className="text-xs text-slate-400">Carregando faturas...</p>
+              ) : invoices.length === 0 ? (
+                <p className="text-xs text-slate-400">
+                  Nenhuma fatura gerada para esta empresa ainda.
+                </p>
+              ) : (
+                <div className="space-y-2">
+                  {invoices.slice(0, 5).map((inv) => (
+                    <div
+                      key={inv.id}
+                      className="flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs"
+                    >
+                      <div>
+                        <span className="font-bold text-slate-900">{inv.planName}</span>
+                        <span className="text-slate-500 ml-2">
+                          ({inv.billingCycle === 'yearly' ? 'Anual' : 'Mensal'})
+                        </span>
+                        <span className="text-slate-400 ml-2">
+                          {new Date(inv.createdAt).toLocaleDateString('pt-BR')}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-3">
+                        <span className="font-bold text-slate-900">
+                          R$ {inv.amount.toFixed(2).replace('.', ',')}
+                        </span>
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                            inv.status === 'paid'
+                              ? 'bg-emerald-100 text-emerald-800'
+                              : inv.status === 'pending'
+                              ? 'bg-amber-100 text-amber-800'
+                              : 'bg-rose-100 text-rose-800'
+                          }`}
+                        >
+                          {inv.status === 'paid'
+                            ? 'Pago'
+                            : inv.status === 'pending'
+                            ? 'Aguardando Confirmação'
+                            : inv.status === 'refunded'
+                            ? 'Estornado'
+                            : 'Cancelado'}
+                        </span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
           </>
         ) : (
           /* Checkout Step via PIX */
@@ -289,7 +374,9 @@ export const SaaSPlanModal: React.FC<SaaSPlanModalProps> = ({ isOpen, onClose, o
             <div className="flex flex-col gap-4">
               <div className="p-4 bg-purple-50 rounded-2xl border border-purple-200">
                 <div className="text-xs text-purple-700 font-bold uppercase tracking-wider">Resumo do Plano</div>
-                <div className="text-lg font-black text-slate-900 mt-0.5">{selectedPlan.name} ({billingCycle === 'yearly' ? 'Anual' : 'Mensal'})</div>
+                <div className="text-lg font-black text-slate-900 mt-0.5">
+                  {selectedPlan.name} ({billingCycle === 'yearly' ? 'Anual' : 'Mensal'})
+                </div>
                 <div className="text-2xl font-black text-purple-900 mt-1">
                   R$ {currentPrice.toFixed(2).replace('.', ',')}
                 </div>
@@ -320,7 +407,7 @@ export const SaaSPlanModal: React.FC<SaaSPlanModalProps> = ({ isOpen, onClose, o
               <div className="p-3 bg-amber-50 rounded-xl border border-amber-200 text-xs text-amber-900 flex items-start gap-2">
                 <span className="material-symbols-outlined text-amber-700 shrink-0 text-base">info</span>
                 <span>
-                  Após efetuar o pagamento via Pix no seu banco, clique em <strong>Confirmar Pagamento</strong> abaixo para ativar a sua assinatura instantaneamente.
+                  Após realizar o Pix no seu banco, clique em <strong>Registrar Fatura / Já Paguei</strong> abaixo. A fatura ficará registrada para conferência e ativação oficial do plano pela administração.
                 </span>
               </div>
 
@@ -335,12 +422,12 @@ export const SaaSPlanModal: React.FC<SaaSPlanModalProps> = ({ isOpen, onClose, o
 
                 <button
                   type="button"
-                  disabled={isActivating}
-                  onClick={handleConfirmSubscription}
-                  className="px-6 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm transition-all flex items-center gap-2 cursor-pointer"
+                  disabled={isSubmittingInvoice}
+                  onClick={handleCreatePendingInvoice}
+                  className="px-6 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm transition-all flex items-center gap-2 cursor-pointer disabled:opacity-50"
                 >
-                  <span className="material-symbols-outlined text-sm">check_circle</span>
-                  {isActivating ? 'Ativando...' : 'Confirmar Pagamento do Plano'}
+                  <span className="material-symbols-outlined text-sm">receipt_long</span>
+                  {isSubmittingInvoice ? 'Registrando fatura...' : 'Registrar Fatura / Já Paguei'}
                 </button>
               </div>
             </div>

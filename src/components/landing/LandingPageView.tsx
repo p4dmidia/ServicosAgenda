@@ -515,17 +515,17 @@ export const LandingPageView: React.FC = () => {
 
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
             
-            {/* Feature 1: Agente IA */}
+            {/* Feature 1: Chatbot WhatsApp */}
             <div className="p-6 sm:p-7 rounded-3xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/15 hover:border-[#A78BFA]/60 shadow-xl backdrop-blur-sm transition-all duration-300 space-y-3.5 group">
               <div className="w-12 h-12 rounded-2xl bg-white/10 text-white flex items-center justify-center text-xl shadow-inner border border-white/15 group-hover:scale-105 transition-transform">
                 🤖
               </div>
-              <h4 className="text-lg font-bold text-white">Agente de IA no WhatsApp</h4>
+              <h4 className="text-lg font-bold text-white">Chatbot no WhatsApp</h4>
               <p className="text-xs text-[#A78BFA] font-semibold">
                 Seu atendimento não precisa parar quando sua equipe está ocupada.
               </p>
               <p className="text-xs text-purple-100/90 leading-relaxed">
-                A inteligência artificial pode responder dúvidas frequentes, informar serviços, consultar horários disponíveis e auxiliar clientes no agendamento.
+                O chatbot automatizado responde dúvidas frequentes, informa serviços, envia o link de agendamento online e direciona para atendimento humano quando necessário.
               </p>
               <p className="text-[11px] text-purple-200/80 font-medium pt-2 border-t border-white/10">
                 Mais agilidade para o cliente. Menos mensagens repetitivas para sua equipe.

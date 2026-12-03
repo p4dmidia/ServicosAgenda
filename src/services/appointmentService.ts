@@ -104,7 +104,46 @@ export function parseLocalDateTime(dateStr?: string, timeStr?: string): Date {
 }
 
 /**
+ * Busca apenas slots ocupados (sem PII de clientes) via RPC get_busy_slots para agendamento público.
+ */
+export async function fetchBusySlotsFromSupabase(tenantId?: string): Promise<Appointment[]> {
+  if (!tenantId) return [];
+
+  const start = new Date();
+  start.setHours(0, 0, 0, 0);
+  const end = new Date(start.getTime() + 45 * 24 * 60 * 60 * 1000);
+
+  const { data, error } = await supabase.rpc('get_busy_slots', {
+    p_tenant_id: tenantId,
+    p_date_start: start.toISOString(),
+    p_date_end: end.toISOString(),
+  });
+
+  if (error || !data) {
+    console.warn('Aviso ao buscar slots ocupados via get_busy_slots:', error);
+    return [];
+  }
+
+  return data.map((slot, idx) =>
+    mapDbAppointmentToAppAppointment({
+      id: `slot-${idx}-${slot.scheduled_at}`,
+      tenant_id: tenantId,
+      professional_id: slot.professional_id,
+      professional_name: slot.professional_name || 'Profissional',
+      scheduled_at: slot.scheduled_at,
+      duration_minutes: slot.duration_minutes || 30,
+      client_name: 'Reservado',
+      client_phone: '',
+      service_name: 'Horário ocupado',
+      status: 'CONFIRMADO',
+      price: 0,
+    })
+  );
+}
+
+/**
  * Verifica no banco de dados se o horário solicitado está livre para o profissional/estabelecimento
+ * usando a RPC segura get_busy_slots (sem expor PII de clientes).
  */
 export async function checkSlotAvailabilityInSupabase(params: {
   tenantId: string;
@@ -112,8 +151,8 @@ export async function checkSlotAvailabilityInSupabase(params: {
   durationMinutes: number;
   professionalName?: string;
 }): Promise<{ available: boolean; reason?: string }> {
-  const targetStart = typeof params.scheduledAt === 'string' 
-    ? new Date(params.scheduledAt) 
+  const targetStart = typeof params.scheduledAt === 'string'
+    ? new Date(params.scheduledAt)
     : params.scheduledAt;
   const now = new Date();
 
@@ -128,26 +167,28 @@ export async function checkSlotAvailabilityInSupabase(params: {
   const targetEnd = new Date(targetStart.getTime() + params.durationMinutes * 60000);
 
   try {
-    // 2. Consulta agendamentos ativos que sobrepõem o mesmo dia no Supabase
+    // 2. Consulta horários ocupados do mesmo dia via RPC get_busy_slots (segura para anon e authenticated)
     const dayStart = new Date(targetStart.getFullYear(), targetStart.getMonth(), targetStart.getDate(), 0, 0, 0, 0);
     const dayEnd = new Date(targetStart.getFullYear(), targetStart.getMonth(), targetStart.getDate(), 23, 59, 59, 999);
 
-    let query = supabase
-      .from('appointments')
-      .select('id, scheduled_at, duration_minutes, professional_name, status')
-      .eq('tenant_id', params.tenantId)
-      .gte('scheduled_at', dayStart.toISOString())
-      .lte('scheduled_at', dayEnd.toISOString())
-      .not('status', 'in', '("CANCELADO","NAO_COMPARECEU")');
-
-    if (params.professionalName && params.professionalName !== 'Qualquer Profissional' && params.professionalName !== 'any') {
-      query = query.eq('professional_name', params.professionalName);
-    }
-
-    const { data: conflicts, error } = await query;
+    const { data: conflicts, error } = await supabase.rpc('get_busy_slots', {
+      p_tenant_id: params.tenantId,
+      p_date_start: dayStart.toISOString(),
+      p_date_end: dayEnd.toISOString(),
+    });
 
     if (!error && conflicts && conflicts.length > 0) {
       for (const apt of conflicts) {
+        if (
+          params.professionalName &&
+          params.professionalName !== 'Qualquer Profissional' &&
+          params.professionalName !== 'any' &&
+          apt.professional_name &&
+          apt.professional_name !== params.professionalName
+        ) {
+          continue;
+        }
+
         const aptStart = new Date(apt.scheduled_at);
         const aptDuration = apt.duration_minutes || 30;
         const aptEnd = new Date(aptStart.getTime() + aptDuration * 60000);
@@ -187,7 +228,36 @@ export async function createAppointmentInSupabase(
     throw new Error(`HORARIO_INDISPONIVEL: ${availability.reason || 'Este horário não está mais disponível.'}`);
   }
 
-  // 2. Resolução de IDs relacionais (client_id, service_id, professional_id)
+  // 1.1 Se não há usuário autenticado (visitante público em /agendar/:slug), usa RPC atômica create_public_booking
+  const { data: authData } = await supabase.auth.getUser();
+  const isUuid = (str?: string | null) =>
+    Boolean(str && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(str));
+
+  if (!authData?.user) {
+    const { data: rpcRow, error: rpcErr } = await supabase.rpc('create_public_booking', {
+      p_tenant_id: appointment.tenantId,
+      p_client_name: appointment.clientName,
+      p_client_phone: appointment.clientPhone || '',
+      p_client_email: null,
+      p_service_id: isUuid(appointment.serviceId) ? appointment.serviceId! : null,
+      p_service_name: appointment.service || 'Serviço',
+      p_professional_id: isUuid(appointment.professionalId) ? appointment.professionalId! : null,
+      p_professional_name: appointment.professional || 'Profissional',
+      p_scheduled_at: scheduledDate.toISOString(),
+      p_duration_minutes: durationMin,
+      p_price: Number(appointment.price) || 0,
+      p_status: appointment.status || 'CONFIRMADO',
+      p_notes: appointment.notes || null,
+    });
+
+    if (rpcErr || !rpcRow) {
+      throw new Error(rpcErr?.message || 'Não foi possível concluir o agendamento online.');
+    }
+
+    return mapDbAppointmentToAppAppointment(rpcRow);
+  }
+
+  // 2. Resolução de IDs relacionais (client_id, service_id, professional_id) para usuários autenticados
   let resolvedClientId: string | null = appointment.clientId || null;
   let resolvedServiceId: string | null = appointment.serviceId || null;
   let resolvedProfessionalId: string | null = appointment.professionalId || null;
@@ -374,13 +444,14 @@ export async function updateAppointmentStatusInSupabase(
   id: string,
   newStatus: AppointmentStatus
 ): Promise<void> {
-  try {
-    await supabase
-      .from('appointments')
-      .update({ status: newStatus, updated_at: new Date().toISOString() })
-      .eq('id', id);
-  } catch (error) {
-    console.warn(`Aviso ao atualizar status do agendamento ${id}:`, error);
+  const { error } = await supabase
+    .from('appointments')
+    .update({ status: newStatus, updated_at: new Date().toISOString() })
+    .eq('id', id);
+
+  if (error) {
+    console.error(`Erro ao atualizar status do agendamento ${id}:`, error);
+    throw new Error(error.message || 'Não foi possível atualizar o status do agendamento.');
   }
 }
 
@@ -403,51 +474,169 @@ export async function updateAppointmentInSupabase(
   }
 
   if (appointment.date || appointment.time) {
-    const todayStr = appointment.date || new Date().toISOString().split('T')[0];
-    const [hours, mins] = (appointment.time || '09:00').split(':').map(Number);
-    const scheduledDate = new Date(todayStr);
-    scheduledDate.setHours(hours || 9, mins || 0, 0, 0);
+    const scheduledDate = parseLocalDateTime(appointment.date, appointment.time);
     payload.scheduled_at = scheduledDate.toISOString();
   }
 
-  try {
-    const { data, error } = await supabase
-      .from('appointments')
-      .update(payload)
-      .eq('id', id)
-      .select()
-      .maybeSingle();
+  const { data, error } = await supabase
+    .from('appointments')
+    .update(payload)
+    .eq('id', id)
+    .select()
+    .single();
 
-    if (!error && data) {
-      return mapDbAppointmentToAppAppointment(data);
-    }
-  } catch (error) {
-    console.warn(`Aviso ao atualizar agendamento ${id}:`, error);
+  if (error || !data) {
+    console.error(`Erro ao atualizar agendamento ${id}:`, error);
+    throw new Error(error?.message || 'Não foi possível atualizar o agendamento no banco de dados.');
   }
 
-  return {
-    id: id,
-    tenantId: appointment.tenantId || '',
-    time: appointment.time || '09:00',
-    date: appointment.date || '',
-    clientName: appointment.clientName || 'Cliente',
-    clientPhone: appointment.clientPhone || '',
-    clientInitials: appointment.clientInitials || 'CL',
-    service: appointment.service || 'Serviço',
-    professional: appointment.professional || 'Profissional',
-    status: appointment.status || 'AGENDADO',
-    price: appointment.price || 0,
-    duration: appointment.duration || '45 min',
-  };
+  return mapDbAppointmentToAppAppointment(data);
 }
 
 export async function deleteAppointmentInSupabase(id: string): Promise<void> {
-  try {
-    await supabase
-      .from('appointments')
-      .delete()
-      .eq('id', id);
-  } catch (error) {
-    console.warn(`Aviso ao excluir agendamento ${id}:`, error);
+  const { error } = await supabase
+    .from('appointments')
+    .delete()
+    .eq('id', id);
+
+  if (error) {
+    console.error(`Erro ao excluir agendamento ${id}:`, error);
+    throw new Error(error.message || 'Não foi possível excluir o agendamento no banco de dados.');
+  }
+}
+
+export interface ScheduleBlockItem {
+  id: string;
+  tenantId: string;
+  professionalId?: string;
+  professional: string;
+  date: string;
+  time: string;
+  duration: string;
+  reason: string;
+}
+
+export async function fetchScheduleBlocksFromSupabase(
+  tenantId?: string,
+  blockDate?: string
+): Promise<ScheduleBlockItem[]> {
+  if (!tenantId) return [];
+
+  let query = supabase
+    .from('schedule_blocks')
+    .select('*')
+    .eq('tenant_id', tenantId)
+    .order('start_time', { ascending: true });
+
+  if (blockDate) {
+    query = query.eq('block_date', blockDate);
+  }
+
+  const { data, error } = await query;
+  if (error) {
+    console.error('Erro ao buscar bloqueios de agenda no Supabase:', error);
+    throw new Error(error.message || 'Erro ao carregar bloqueios de horário.');
+  }
+
+  return (data || []).map((row) => ({
+    id: row.id,
+    tenantId: row.tenant_id,
+    professionalId: row.professional_id || undefined,
+    professional: row.professional_name,
+    date: row.block_date,
+    time: row.start_time,
+    duration: `${row.duration_minutes || 30} min`,
+    reason: row.reason || 'Intervalo / Bloqueio',
+  }));
+}
+
+export async function createScheduleBlockInSupabase(params: {
+  tenantId: string;
+  professionalId?: string;
+  professional: string;
+  date: string;
+  time: string;
+  duration: string;
+  reason: string;
+}): Promise<ScheduleBlockItem> {
+  const durationMinutes = parseInt(params.duration.replace(/\D/g, '') || '30', 10) || 30;
+
+  const { data, error } = await supabase
+    .from('schedule_blocks')
+    .insert({
+      tenant_id: params.tenantId,
+      professional_id: params.professionalId || null,
+      professional_name: params.professional,
+      block_date: params.date,
+      start_time: params.time,
+      duration_minutes: durationMinutes,
+      reason: params.reason.trim() || 'Intervalo / Bloqueio',
+    })
+    .select()
+    .single();
+
+  if (error || !data) {
+    console.error('Erro ao criar bloqueio de agenda no Supabase:', error);
+    throw new Error(error?.message || 'Não foi possível salvar o bloqueio de horário no banco de dados.');
+  }
+
+  return {
+    id: data.id,
+    tenantId: data.tenant_id,
+    professionalId: data.professional_id || undefined,
+    professional: data.professional_name,
+    date: data.block_date,
+    time: data.start_time,
+    duration: `${data.duration_minutes || 30} min`,
+    reason: data.reason || 'Intervalo / Bloqueio',
+  };
+}
+
+export async function deleteScheduleBlockInSupabase(id: string): Promise<void> {
+  const { error } = await supabase
+    .from('schedule_blocks')
+    .delete()
+    .eq('id', id);
+
+  if (error) {
+    console.error('Erro ao remover bloqueio de agenda no Supabase:', error);
+    throw new Error(error.message || 'Não foi possível remover o bloqueio de horário.');
+  }
+}
+
+export async function createBookingPaymentInSupabase(params: {
+  tenantId: string;
+  appointmentId?: string | null;
+  clientName: string;
+  clientPhone?: string;
+  serviceName: string;
+  totalServicePrice: number;
+  depositAmount: number;
+  depositPercentage?: number;
+  remainingAmount: number;
+  paymentStatus?: 'pendente' | 'pago' | 'expirado' | 'estornado' | 'isento';
+  paymentGateway?: string;
+  pixQrCode?: string;
+  pixCopyPaste?: string;
+}): Promise<void> {
+  const { error } = await supabase.from('booking_payments').insert({
+    tenant_id: params.tenantId,
+    appointment_id: params.appointmentId || null,
+    client_name: params.clientName,
+    client_phone: params.clientPhone || null,
+    service_name: params.serviceName,
+    total_service_price: params.totalServicePrice,
+    deposit_amount: params.depositAmount,
+    deposit_percentage: params.depositPercentage ?? null,
+    remaining_amount: params.remainingAmount,
+    payment_status: params.paymentStatus || 'pendente',
+    payment_gateway: params.paymentGateway || 'pix_manual',
+    pix_qr_code: params.pixQrCode || null,
+    pix_copy_paste: params.pixCopyPaste || null,
+  });
+
+  if (error) {
+    console.error('Erro ao registrar sinal em booking_payments:', error);
+    throw new Error(error.message || 'Não foi possível registrar o pagamento do sinal.');
   }
 }

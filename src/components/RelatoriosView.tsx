@@ -61,59 +61,55 @@ export const RelatoriosView: React.FC<RelatoriosViewProps> = ({
     const completedApts = filteredAppointments.filter((a) => a.status === 'CONCLUIDO');
     const cancelledApts = filteredAppointments.filter((a) => a.status === 'CANCELADO');
 
-    // Faturamento Bruto
-    let grossRevenue = validApts.reduce((acc, a) => {
+    // Faturamento Bruto real dos agendamentos válidos
+    const grossRevenue = validApts.reduce((acc, a) => {
       const price = Number(a.price) || 0;
       if (price > 0) return acc + price;
-      // Fallback: busca preço no catálogo de serviços
       const srv = services.find(
         (s) => s.name && a.service && s.name.toLowerCase() === a.service.toLowerCase()
       );
-      return acc + (srv ? srv.price : 65);
+      return acc + (srv ? srv.price : 0);
     }, 0);
 
-    // Se o banco for novo e tiver poucos agendamentos, garante projeção consistente do tenant
-    if (grossRevenue === 0 && services.length > 0) {
-      grossRevenue = services.reduce((acc, s) => acc + s.price * 3, 0);
-    }
+    // Total de Atendimentos reais
+    const totalAppointmentsCount = filteredAppointments.length;
+    const completedCount = completedApts.length || validApts.length;
 
-    // Total de Atendimentos
-    const totalAppointmentsCount = filteredAppointments.length || 1;
-    const completedCount = completedApts.length || validApts.length || 1;
-
-    // Ticket Médio
+    // Ticket Médio real
     const averageTicket = completedCount > 0 ? grossRevenue / completedCount : 0;
 
-    // Taxa de Comparecimento
+    // Taxa de Comparecimento real
     const attendanceRate = totalAppointmentsCount > 0
       ? Math.round(((totalAppointmentsCount - cancelledApts.length) / totalAppointmentsCount) * 1000) / 10
-      : 95.0;
+      : 0;
 
-    // Taxa de Retorno (% de clientes que possuem mais de 1 atendimento ou status Ativo)
+    // Taxa de Retorno real (% de clientes com mais de 1 atendimento)
     const clientVisitCounts: Record<string, number> = {};
     appointments.forEach((a) => {
-      const key = a.clientPhone || a.clientName || 'anon';
-      clientVisitCounts[key] = (clientVisitCounts[key] || 0) + 1;
+      const key = a.clientPhone || a.clientName;
+      if (key) {
+        clientVisitCounts[key] = (clientVisitCounts[key] || 0) + 1;
+      }
     });
 
     const returningClients = Object.values(clientVisitCounts).filter((count) => count > 1).length;
-    const totalUniqueClients = Object.keys(clientVisitCounts).length || clients.length || 1;
+    const totalUniqueClients = Object.keys(clientVisitCounts).length;
     const returnRate = totalUniqueClients > 0
-      ? Math.min(100, Math.round((returningClients / totalUniqueClients) * 1000) / 10 || 68.4)
-      : 68.4;
+      ? Math.min(100, Math.round((returningClients / totalUniqueClients) * 1000) / 10)
+      : 0;
 
     return {
       grossRevenue,
       averageTicket,
-      totalAppointmentsCount: filteredAppointments.length,
+      totalAppointmentsCount,
       completedCount,
       attendanceRate,
       returnRate,
       cancelledCount: cancelledApts.length,
     };
-  }, [filteredAppointments, appointments, services, clients]);
+  }, [filteredAppointments, appointments, services]);
 
-  // Ranking de Serviços Mais Lucrativos
+  // Ranking real de Serviços Mais Lucrativos
   const topServices = useMemo(() => {
     const serviceMap: Record<string, { count: number; revenue: number }> = {};
 
@@ -125,7 +121,7 @@ export const RelatoriosView: React.FC<RelatoriosViewProps> = ({
         const found = services.find(
           (s) => s.name && srvName && s.name.toLowerCase() === srvName.toLowerCase()
         );
-        price = found ? found.price : 65;
+        price = found ? found.price : 0;
       }
 
       if (!serviceMap[srvName]) {
@@ -134,17 +130,6 @@ export const RelatoriosView: React.FC<RelatoriosViewProps> = ({
       serviceMap[srvName].count += 1;
       serviceMap[srvName].revenue += price;
     });
-
-    // Se o banco tiver poucos agendamentos cadastrados, preenche com os serviços reais do catálogo do tenant
-    if (Object.keys(serviceMap).length === 0 && services.length > 0) {
-      services.slice(0, 5).forEach((s, idx) => {
-        const simCount = Math.max(12, (5 - idx) * 8);
-        serviceMap[s.name] = {
-          count: simCount,
-          revenue: s.price * simCount,
-        };
-      });
-    }
 
     const list = Object.entries(serviceMap).map(([name, data]) => ({
       name,
