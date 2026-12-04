@@ -4,6 +4,23 @@ export interface ZapiConfig {
   clientToken?: string;
 }
 
+function formatZapiErrorMessage(raw?: string, fallback = 'Erro ao comunicar com a Z-API.'): string {
+  if (!raw || typeof raw !== 'string') return fallback;
+  const lower = raw.toLowerCase();
+
+  if (lower.includes('subscribe to this instance again') || lower.includes('subscription') || lower.includes('expired')) {
+    return 'A instância Z-API configurada está com a assinatura ou período de teste expirado no painel da Z-API. Renove a instância em app.z-api.io ou clique em "Ver Credenciais Z-API" para inserir uma instância ativa.';
+  }
+  if (lower.includes('client-token') || lower.includes('client token')) {
+    return 'Client-Token inválido ou não configurado na Z-API. Verifique o Security Token em app.z-api.io e atualize em "Ver Credenciais Z-API".';
+  }
+  if (lower.includes('instance not found') || lower.includes('invalid token') || lower.includes('unauthorized')) {
+    return 'Instância ou Token Z-API inválidos. Confira o Instance ID e o Token em "Ver Credenciais Z-API".';
+  }
+
+  return raw;
+}
+
 export function getDefaultZapiConfig(): ZapiConfig {
   let envId = '';
   let envToken = '';
@@ -63,7 +80,9 @@ export async function checkZapiStatus(config?: Partial<ZapiConfig>): Promise<{
     return {
       connected: Boolean(data?.connected),
       phone: data?.phone || data?.smartphone || undefined,
-      message: data?.error || data?.message || (data?.connected ? 'Instância Z-API conectada e ativa!' : 'Aguardando conexão / QR Code no Z-API'),
+      message: data?.connected
+        ? 'Instância Z-API conectada e ativa!'
+        : formatZapiErrorMessage(data?.error || data?.message, 'Aguardando conexão / QR Code no Z-API'),
       raw: data,
     };
   } catch (err: any) {
@@ -124,7 +143,7 @@ export async function sendZapiTextMessage(params: {
 
     return {
       success: false,
-      error: data?.message || data?.error || 'Não foi possível entregar a mensagem via Z-API.',
+      error: formatZapiErrorMessage(data?.message || data?.error, 'Não foi possível entregar a mensagem via Z-API.'),
     };
   } catch (err: any) {
     return {
@@ -248,7 +267,7 @@ export async function getZapiQrCode(config?: Partial<ZapiConfig>): Promise<{
 
     return {
       connected: false,
-      error: qrData?.message || qrData?.error || 'Não foi possível gerar o QR Code no momento.',
+      error: formatZapiErrorMessage(qrData?.message || qrData?.error, 'Não foi possível gerar o QR Code no momento.'),
     };
   } catch (err: any) {
     return {

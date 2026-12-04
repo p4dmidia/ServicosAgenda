@@ -9,6 +9,7 @@ import { mapDbTenantToAppTenant } from '../services/tenantService';
 interface SidebarProps {
   currentScreen: ScreenType;
   appointmentsCount?: number;
+  highlightedTourScreen?: ScreenType | null;
   onSelectScreen?: (screen: ScreenType) => void;
   onNavigate?: (screen: ScreenType) => void;
   isOpenMobile?: boolean;
@@ -28,6 +29,7 @@ interface NavItem {
 export const Sidebar: React.FC<SidebarProps> = ({
   currentScreen,
   appointmentsCount,
+  highlightedTourScreen,
   onSelectScreen,
   onNavigate,
   isOpenMobile,
@@ -242,13 +244,16 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <nav className="flex-1 px-3 flex flex-col gap-0.5 pb-4">
             {NAV_ITEMS.map((item) => {
               const isActive = currentScreen === item.id;
+              const isTourHighlighted = highlightedTourScreen === item.id;
               return (
                 <button
                   key={item.id}
                   id={`nav-item-${item.id}`}
                   onClick={() => handleSelectScreen(item.id)}
-                  className={`flex items-center justify-between px-3 py-2 rounded-lg text-left transition-colors w-full ${
-                    isActive
+                  className={`flex items-center justify-between px-3 py-2 rounded-lg text-left transition-all w-full ${
+                    isTourHighlighted
+                      ? 'bg-[#7c3aed] text-white font-semibold ring-2 ring-emerald-400 ring-offset-2 ring-offset-[#283044] shadow-lg'
+                      : isActive
                       ? 'bg-[#7c3aed] text-white font-medium shadow-sm'
                       : 'text-[#ccc3d8] hover:bg-white/10 hover:text-[#eef0ff]'
                   }`}
@@ -260,13 +265,17 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     <span className="text-sm">{item.label}</span>
                   </div>
 
-                  {item.badge !== undefined && (
+                  {isTourHighlighted ? (
+                    <span className="px-1.5 py-0.5 rounded-full bg-emerald-400 text-[#131b2e] text-[10px] font-extrabold leading-none">
+                      Tour
+                    </span>
+                  ) : item.badge !== undefined ? (
                     <span className="px-1.5 py-0.5 rounded-full bg-[#6e3aca] text-white text-[0.6875rem] font-semibold leading-none">
                       {item.badge}
                     </span>
-                  )}
+                  ) : null}
 
-                  {item.hasDot && (
+                  {!isTourHighlighted && item.hasDot && (
                     <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
                   )}
                 </button>
@@ -280,14 +289,23 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <button
             id="nav-item-configuracoes"
             onClick={() => handleSelectScreen('configuracoes')}
-            className={`flex items-center gap-3 px-3 py-2 rounded-lg text-left transition-colors ${
-              currentScreen === 'configuracoes'
+            className={`flex items-center justify-between px-3 py-2 rounded-lg text-left transition-all ${
+              highlightedTourScreen === 'configuracoes'
+                ? 'bg-[#7c3aed] text-white font-semibold ring-2 ring-emerald-400 ring-offset-2 ring-offset-[#283044] shadow-lg'
+                : currentScreen === 'configuracoes'
                 ? 'bg-[#7c3aed] text-white font-medium'
                 : 'text-[#ccc3d8] hover:bg-white/10 hover:text-[#eef0ff]'
             }`}
           >
-            <span className="material-symbols-outlined text-[1.25rem]">settings</span>
-            <span className="text-sm">Configurações</span>
+            <span className="flex items-center gap-3">
+              <span className="material-symbols-outlined text-[1.25rem]">settings</span>
+              <span className="text-sm">Configurações</span>
+            </span>
+            {highlightedTourScreen === 'configuracoes' && (
+              <span className="px-1.5 py-0.5 rounded-full bg-emerald-400 text-[#131b2e] text-[10px] font-extrabold leading-none">
+                Tour
+              </span>
+            )}
           </button>
           <button
             id="nav-item-ajuda-e-suporte"

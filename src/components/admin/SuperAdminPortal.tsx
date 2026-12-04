@@ -40,6 +40,11 @@ export const SuperAdminPortal: React.FC = () => {
   // New Tenant Modal
   const [isNewTenantOpen, setIsNewTenantOpen] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  // Z-API Provisioning Modal (Modelo B: Super Admin provisiona instância para a empresa)
+  const [zapiTenant, setZapiTenant] = useState<Tenant | null>(null);
+  const [zapiForm, setZapiForm] = useState({ instanceId: '', token: '', clientToken: '' });
+  const [isSavingZapi, setIsSavingZapi] = useState(false);
   const [newTenantForm, setNewTenantForm] = useState({
     name: '',
     type: 'clinica' as Tenant['type'],
@@ -206,6 +211,52 @@ export const SuperAdminPortal: React.FC = () => {
   const handleImpersonate = (tenantId: string) => {
     impersonateTenant(tenantId);
     navigate('/app');
+  };
+
+  const handleOpenZapiModal = (tenant: Tenant) => {
+    const s = (tenant.settings || {}) as Record<string, any>;
+    setZapiTenant(tenant);
+    setZapiForm({
+      instanceId: s.zapiInstanceId || '',
+      token: s.zapiToken || '',
+      clientToken: s.zapiClientToken || '',
+    });
+  };
+
+  const handleSaveTenantZapi = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!zapiTenant) return;
+    setIsSavingZapi(true);
+    try {
+      const nextSettings = {
+        ...(zapiTenant.settings || {}),
+        zapiInstanceId: zapiForm.instanceId.trim(),
+        zapiToken: zapiForm.token.trim(),
+        zapiClientToken: zapiForm.clientToken.trim(),
+      };
+      await updateTenantInSupabase(zapiTenant.id, { settings: nextSettings as any });
+      setTenants((prev) =>
+        prev.map((t) => (t.id === zapiTenant.id ? { ...t, settings: nextSettings as any } : t))
+      );
+      await createAuditLogInSupabase({
+        tenantId: zapiTenant.id,
+        userId: user?.id || null,
+        action: 'CONFIGURE_TENANT_ZAPI',
+        resource: 'tenants',
+        resourceId: zapiTenant.id,
+        details: {
+          tenantName: zapiTenant.name,
+          configured: Boolean(zapiForm.instanceId.trim() && zapiForm.token.trim()),
+        },
+      });
+      setZapiTenant(null);
+      showFeedback('success', `Instância Z-API salva para "${zapiTenant.name}"! O cliente já pode ler o QR Code no painel.`);
+      fetchAuditLogsFromSupabase(100).then(setAuditLogs).catch(() => {});
+    } catch (err: any) {
+      showFeedback('error', err?.message || 'Erro ao salvar credenciais Z-API da empresa.');
+    } finally {
+      setIsSavingZapi(false);
+    }
   };
 
   const handleApproveInvoice = async (inv: SaasInvoiceItem) => {
@@ -477,6 +528,17 @@ export const SuperAdminPortal: React.FC = () => {
                             <td className="py-3.5 px-4 text-right">
                               <div className="inline-flex items-center gap-2">
                                 <button
+                                  onClick={() => handleOpenZapiModal(t)}
+                                  className={`px-2.5 py-1.5 rounded-lg font-semibold transition-colors cursor-pointer ${
+                                    (t.settings as any)?.zapiInstanceId && (t.settings as any)?.zapiToken
+                                      ? 'bg-emerald-500/20 hover:bg-emerald-600 text-emerald-300 hover:text-white'
+                                      : 'bg-slate-800 hover:bg-slate-700 text-slate-300'
+                                  }`}
+                                  title="Provisionar instância Z-API para esta empresa"
+                                >
+                                  {(t.settings as any)?.zapiInstanceId ? 'Z-API Ativa' : 'Config. Z-API'}
+                                </button>
+                                <button
                                   onClick={() => handleImpersonate(t.id)}
                                   className="px-2.5 py-1.5 rounded-lg bg-purple-600/20 hover:bg-purple-600 text-purple-300 hover:text-white font-semibold transition-colors cursor-pointer"
                                 >
@@ -698,6 +760,81 @@ export const SuperAdminPortal: React.FC = () => {
           )}
         </main>
       </div>
+
+      {/* Modal Configurar Z-API da Empresa (Modelo B - Provisionamento SaaS) */}
+      {zapiTenant && (
+        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-[#1e293b] border border-slate-700 rounded-2xl max-w-md w-full p-6 space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+              <div>
+                <h3 className="text-base font-bold text-white">Instância Z-API • {zapiTenant.name}</h3>
+                <p className="text-[11px] text-slate-400">
+                  Configure aqui para que o cliente apenas leia o QR Code no painel dele.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setZapiTenant(null)}
+                className="text-slate-400 hover:text-white cursor-pointer"
+              >
+                <span className="material-symbols-outlined">close</span>
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveTenantZapi} className="space-y-3 text-xs">
+              <div>
+                <label className="block text-slate-300 font-semibold mb-1">Instance ID</label>
+                <input
+                  type="text"
+                  value={zapiForm.instanceId}
+                  onChange={(e) => setZapiForm((p) => ({ ...p, instanceId: e.target.value }))}
+                  placeholder="ID da instância na Z-API"
+                  className="w-full h-10 px-3 rounded-xl bg-slate-900 border border-slate-700 text-white font-mono outline-none focus:border-emerald-500"
+                />
+              </div>
+
+              <div>
+                <label className="block text-slate-300 font-semibold mb-1">Token da Instância</label>
+                <input
+                  type="password"
+                  value={zapiForm.token}
+                  onChange={(e) => setZapiForm((p) => ({ ...p, token: e.target.value }))}
+                  placeholder="Token da instância"
+                  className="w-full h-10 px-3 rounded-xl bg-slate-900 border border-slate-700 text-white font-mono outline-none focus:border-emerald-500"
+                />
+              </div>
+
+              <div>
+                <label className="block text-slate-300 font-semibold mb-1">Client-Token (Segurança da Conta)</label>
+                <input
+                  type="password"
+                  value={zapiForm.clientToken}
+                  onChange={(e) => setZapiForm((p) => ({ ...p, clientToken: e.target.value }))}
+                  placeholder="Client-Token da conta Z-API"
+                  className="w-full h-10 px-3 rounded-xl bg-slate-900 border border-slate-700 text-white font-mono outline-none focus:border-emerald-500"
+                />
+              </div>
+
+              <div className="flex justify-end gap-2 pt-3 border-t border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setZapiTenant(null)}
+                  className="px-4 py-2 rounded-xl bg-slate-800 text-slate-300 font-semibold cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSavingZapi}
+                  className="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold cursor-pointer disabled:opacity-50"
+                >
+                  {isSavingZapi ? 'Salvando...' : 'Salvar Z-API'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
       {/* Modal Nova Empresa */}
       {isNewTenantOpen && (

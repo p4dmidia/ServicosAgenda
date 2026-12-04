@@ -92,8 +92,8 @@ export const AgendaView: React.FC<AgendaViewProps> = ({
     monday.setDate(targetDate.getDate() + mondayOffset);
 
     const todayIso = getTodayIsoString();
-    const daysShort = ['Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
-    const fullWeekDays = ['Segunda-feira', 'Terça-feira', 'Quarta-feira', 'Quinta-feira', 'Sexta-feira', 'Sábado'];
+    const daysShort = ['Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb', 'Dom'];
+    const fullWeekDays = ['Segunda-feira', 'Terça-feira', 'Quarta-feira', 'Quinta-feira', 'Sexta-feira', 'Sábado', 'Domingo'];
 
     return daysShort.map((label, i) => {
       const cur = new Date(monday);
@@ -458,8 +458,8 @@ export const AgendaView: React.FC<AgendaViewProps> = ({
         </div>
       </div>
 
-      {/* Week Selector Chips (Fast Day Picker) */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-2">
+      {/* Week Selector Chips (Fast Day Picker - Seg a Dom) */}
+      <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-7 gap-2">
         {weekDays.map((w) => {
           const countOnDay = appointments.filter((a) => isAppointmentOnDate(a, w.isoDate)).length;
           return (
@@ -489,6 +489,35 @@ export const AgendaView: React.FC<AgendaViewProps> = ({
         })}
       </div>
 
+
+      {/* Aviso útil quando o dia selecionado está vazio, mas existem agendamentos em outras datas */}
+      {currentDayAppointments.length === 0 && appointments.length > 0 && (() => {
+        const sortedOther = [...appointments]
+          .filter((a) => a.date && normalizeToIsoDate(a.date) !== selectedIsoDate)
+          .sort((a, b) => `${normalizeToIsoDate(a.date)} ${a.time}`.localeCompare(`${normalizeToIsoDate(b.date)} ${b.time}`));
+        const nextOther = sortedOther[0];
+        if (!nextOther?.date) return null;
+        const nextIso = normalizeToIsoDate(nextOther.date);
+        const [ny, nm, nd] = nextIso.split('-');
+        return (
+          <div className="p-3.5 rounded-xl bg-purple-50 border border-purple-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-purple-950">
+            <div className="flex items-center gap-2">
+              <span className="material-symbols-outlined text-[#7c3aed] text-base">event_note</span>
+              <span>
+                Nenhum agendamento para este dia, mas você possui <strong>{appointments.length}</strong> agendamento(s) em outra(s) data(s) — próximo em{' '}
+                <strong>{nd}/{nm}/{ny} às {nextOther.time}</strong> ({nextOther.clientName}).
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setSelectedIsoDate(nextIso)}
+              className="px-3 py-1.5 rounded-lg bg-[#7c3aed] hover:bg-[#630ed4] text-white font-bold text-xs shrink-0 cursor-pointer"
+            >
+              Ir para {nd}/{nm}
+            </button>
+          </div>
+        );
+      })()}
 
       {/* VISÃO 1: GRADE DIÁRIA POR PROFISSIONAL */}
       {viewMode === 'diaria' && (

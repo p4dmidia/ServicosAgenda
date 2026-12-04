@@ -278,7 +278,7 @@ export const PublicBookingView: React.FC<PublicBookingViewProps> = ({
 
   // Configurações do Tenant para o Link
   const [allowSignal, setAllowSignal] = useState(effectiveTenant?.settings?.allowSignalBooking ?? false);
-  const [signalValue, setSignalValue] = useState(effectiveTenant?.settings?.signalAmount || (effectiveTenant?.type === 'barbearia' ? 25 : 40));
+  const [signalValue, setSignalValue] = useState<number>(effectiveTenant?.settings?.depositPercentage ?? 30);
   const [minAdvanceHours, setMinAdvanceHours] = useState(String(effectiveTenant?.settings?.minAdvanceHours ?? '2'));
   const [isSavingSettings, setIsSavingSettings] = useState(false);
   const [isDepositStepActive, setIsDepositStepActive] = useState(false);
@@ -348,7 +348,7 @@ export const PublicBookingView: React.FC<PublicBookingViewProps> = ({
   useEffect(() => {
     if (effectiveTenant?.settings) {
       setAllowSignal(effectiveTenant.settings.allowSignalBooking ?? false);
-      setSignalValue(effectiveTenant.settings.signalAmount || (effectiveTenant.type === 'barbearia' ? 25 : 40));
+      setSignalValue(effectiveTenant.settings.depositPercentage ?? 30);
 
       setMinAdvanceHours(String(effectiveTenant.settings.minAdvanceHours ?? '2'));
     }
@@ -840,7 +840,8 @@ export const PublicBookingView: React.FC<PublicBookingViewProps> = ({
         settings: {
           ...effectiveTenant.settings,
           allowSignalBooking: allowSignal,
-          signalAmount: Number(signalValue),
+          depositType: 'percentage',
+          depositPercentage: Math.min(100, Math.max(1, Number(signalValue) || 30)),
           minAdvanceHours: Number(minAdvanceHours),
         },
       });
@@ -1111,21 +1112,22 @@ export const PublicBookingView: React.FC<PublicBookingViewProps> = ({
                 {allowSignal && (
                   <div className="p-3 rounded-xl bg-[#f2f3ff] border border-purple-100">
                     <label className="block text-xs font-bold text-[#131b2e] mb-1">
-                      Valor do Sinal Exigido (R$)
+                      Percentual do Sinal Exigido (%)
                     </label>
                     <div className="relative">
-                      <span className="absolute left-3 top-2 text-xs font-bold text-[#7b7487]">R$</span>
                       <input
                         type="number"
-                        min="5"
-                        step="5"
+                        min="1"
+                        max="100"
+                        step="1"
                         value={signalValue}
-                        onChange={(e) => setSignalValue(Number(e.target.value))}
-                        className="w-full pl-9 pr-3 py-1.5 rounded-lg border border-[#eaedff] text-xs font-bold text-[#7c3aed] focus:outline-none"
+                        onChange={(e) => setSignalValue(Math.min(100, Math.max(0, Number(e.target.value))))}
+                        className="w-full pl-3 pr-8 py-1.5 rounded-lg border border-[#eaedff] text-xs font-bold text-[#7c3aed] focus:outline-none"
                       />
+                      <span className="absolute right-3 top-1.5 text-xs font-bold text-[#7b7487]">%</span>
                     </div>
                     <span className="text-[0.625rem] text-[#7b7487] mt-1 block">
-                      Abatido automaticamente do valor total do atendimento no balcão.
+                      Calculado automaticamente sobre o preço do serviço e abatido no balcão.
                     </span>
                   </div>
                 )}

@@ -55,6 +55,9 @@ import { QuickCampaignModal } from './components/QuickCampaignModal';
 import { CommandPaletteModal } from './components/CommandPaletteModal';
 import { SaaSTrialBanner } from './components/saas/SaaSTrialBanner';
 import { SaaSPlanModal } from './components/saas/SaaSPlanModal';
+import { useOnboardingTour } from './hooks/useOnboardingTour';
+import { GuidedTourOverlay } from './components/onboarding/GuidedTourOverlay';
+import { FloatingHelpWidget } from './components/onboarding/FloatingHelpWidget';
 
 interface MainLayoutProps {
   screen?: ScreenType;
@@ -80,7 +83,7 @@ function MainLayout({ screen = 'visao-geral', onNavigate }: MainLayoutProps) {
   const [professionals, setProfessionals] = useState<Professional[]>([]);
 
   const { activeTenant, isLoadingTenants } = useTenant();
-  const { isSuperAdmin } = useAuth();
+  const { isSuperAdmin, user } = useAuth();
 
   // Load appointments, clients, services and professionals from Supabase when tenant changes
   const loadTenantData = useCallback(async () => {
@@ -166,12 +169,22 @@ function MainLayout({ screen = 'visao-geral', onNavigate }: MainLayoutProps) {
   // Toast notifications
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
-  const showToast = (message: string) => {
+  const showToast = useCallback((message: string) => {
     setToastMessage(message);
     setTimeout(() => {
       setToastMessage((prev) => (prev === message ? null : prev));
     }, 3500);
-  };
+  }, []);
+
+  const onboardingTour = useOnboardingTour({
+    tenantId: activeTenant?.id,
+    userId: user?.id,
+    onNavigate: (newScreen) => {
+      handleScreenChange(newScreen);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    },
+    onTriggerToast: showToast,
+  });
 
   const handleOpenWhatsAppChat = (phone?: string, name?: string, contextText?: string) => {
     if (phone && phone.replace(/\D/g, '').length >= 8) {
@@ -210,7 +223,22 @@ function MainLayout({ screen = 'visao-geral', onNavigate }: MainLayoutProps) {
       setAppointments((prev) =>
         prev.map((apt) => (apt.id === tempId ? saved : apt))
       );
-      showToast(`Agendamento de ${saved.clientName} às ${saved.time} salvo no banco de dados!`);
+
+      // Se um novo cliente foi criado automaticamente pelo agendamento, atualiza a carteira de clientes imediatamente
+      const clientAlreadyInList = saved.clientId
+        ? clients.some((c) => c.id === saved.clientId)
+        : false;
+      if (!newApt.clientId || !clientAlreadyInList) {
+        fetchClientsFromSupabase(activeTenant.id)
+          .then((freshClients) => setClients(freshClients))
+          .catch((e) => console.warn('Aviso ao atualizar lista de clientes:', e));
+      }
+
+      showToast(
+        !newApt.clientId && !clientAlreadyInList
+          ? `Agendamento salvo e cliente ${saved.clientName} cadastrado automaticamente!`
+          : `Agendamento de ${saved.clientName} às ${saved.time} salvo no banco de dados!`
+      );
 
       // Disparo automático de WhatsApp via Z-API
       if (newApt.clientPhone && newApt.clientPhone.replace(/\D/g, '').length >= 8) {
@@ -246,7 +274,11 @@ function MainLayout({ screen = 'visao-geral', onNavigate }: MainLayoutProps) {
     } catch (err: any) {
       setAppointments((prev) => prev.filter((apt) => apt.id !== tempId));
       console.error('Falha ao persistir agendamento no Supabase:', err);
-      showToast(err?.message || 'Erro ao salvar agendamento no banco de dados.');
+      const cleanMsg = (err?.message || 'Erro ao salvar agendamento no banco de dados.')
+        .replace('HORARIO_INDISPONIVEL:', '')
+        .trim();
+      showToast(cleanMsg);
+      throw err;
     }
   };
 
@@ -258,7 +290,14 @@ function MainLayout({ screen = 'visao-geral', onNavigate }: MainLayoutProps) {
 
     try {
       await updateAppointmentStatusInSupabase(id, newStatus);
-      showToast(`Status atualizado para: ${newStatus}`);
+      if (newStatus === 'CONCLUIDO' && activeTenant?.id) {
+        fetchClientsFromSupabase(activeTenant.id)
+          .then((freshClients) => setClients(freshClients))
+          .catch(() => {});
+        showToast('Procedimento concluído e salvo no histórico do cliente!');
+      } else {
+        showToast(`Status atualizado para: ${newStatus}`);
+      }
     } catch (err: any) {
       if (previous) {
         setAppointments((prev) =>
@@ -396,6 +435,7 @@ function MainLayout({ screen = 'visao-geral', onNavigate }: MainLayoutProps) {
         }}
         isMobileOpen={isMobileMenuOpen}
         isOpenMobile={isMobileMenuOpen}
+        highlightedTourScreen={onboardingTour.highlightedScreen}
         onCloseMobile={() => setIsMobileMenuOpen(false)}
         onOpenNewAppointment={() => setIsNewAppointmentOpen(true)}
       />
@@ -643,6 +683,15 @@ function MainLayout({ screen = 'visao-geral', onNavigate }: MainLayoutProps) {
             <AjudaSuporteView
               onTriggerToast={showToast}
               onOpenWhatsAppChat={handleOpenWhatsAppChat}
+              onNavigate={(s) => handleScreenChange(s)}
+              tour={onboardingTour}
+              liveContext={{
+                tenant: activeTenant,
+                servicesCount: services.length,
+                professionalsCount: professionals.length,
+                clientsCount: clients.length,
+                appointmentsCount: appointments.length,
+              }}
             />
           )}
 
@@ -658,7 +707,7 @@ function MainLayout({ screen = 'visao-geral', onNavigate }: MainLayoutProps) {
       {toastMessage && (
         <div
           id="toast-notification"
-          className="fixed bottom-6 right-6 z-50 bg-[#131b2e] text-white px-4 py-3 rounded-xl shadow-xl border border-white/10 flex items-center gap-3 animate-in slide-in-from-bottom-5 duration-300"
+          className="fixed bottom-20 right-6 z-[80] bg-[#131b2e] text-white px-4 py-3 rounded-xl shadow-xl border border-white/10 flex items-center gap-3 animate-in slide-in-from-bottom-5 duration-300 max-w-md"
         >
           <span className="material-symbols-outlined text-emerald-400 text-[1.25rem]">check_circle</span>
           <span className="text-xs sm:text-sm font-medium">{toastMessage}</span>
@@ -678,6 +727,7 @@ function MainLayout({ screen = 'visao-geral', onNavigate }: MainLayoutProps) {
         onAddAppointment={handleAddAppointment}
         services={services}
         professionals={professionals}
+        clients={clients}
       />
 
       <NewClientModal
@@ -711,6 +761,38 @@ function MainLayout({ screen = 'visao-geral', onNavigate }: MainLayoutProps) {
         onClose={() => setIsSaaSPlanModalOpen(false)}
         onTriggerToast={showToast}
       />
+
+      {/* Tour Guiado Interativo + Botão Flutuante de Ajuda (100% persistido no Supabase) */}
+      {activeTenant && (
+        <>
+          <GuidedTourOverlay
+            tour={onboardingTour}
+            companyName={activeTenant.name}
+            liveContext={{
+              tenant: activeTenant,
+              servicesCount: services.length,
+              professionalsCount: professionals.length,
+              clientsCount: clients.length,
+              appointmentsCount: appointments.length,
+            }}
+          />
+          <FloatingHelpWidget
+            currentScreen={currentScreen}
+            tour={onboardingTour}
+            liveContext={{
+              tenant: activeTenant,
+              servicesCount: services.length,
+              professionalsCount: professionals.length,
+              clientsCount: clients.length,
+              appointmentsCount: appointments.length,
+            }}
+            onOpenHelpLibrary={() => {
+              handleScreenChange('ajuda-e-suporte');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+          />
+        </>
+      )}
     </div>
   );
 }

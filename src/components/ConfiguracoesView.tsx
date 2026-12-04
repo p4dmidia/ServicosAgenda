@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useTenant } from '../context/TenantContext';
 import { ContractModal } from './auth/ContractModal';
@@ -11,25 +11,73 @@ type TabType = 'geral' | 'agenda' | 'notificacoes' | 'integracoes';
 
 const ALL_WEEK_DAYS = ['Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado', 'Domingo'];
 
+function generateSlugFromName(rawName: string): string {
+  const normalized = (rawName || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/(^-|-$)+/g, '');
+  return normalized || 'minha-empresa';
+}
+
+function resizeLogoFileToDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Não foi possível ler o arquivo de imagem.'));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error('Arquivo de imagem inválido ou corrompido.'));
+      img.onload = () => {
+        const maxSize = 256;
+        let width = img.width;
+        let height = img.height;
+        if (width > maxSize || height > maxSize) {
+          if (width >= height) {
+            height = Math.round((height * maxSize) / width);
+            width = maxSize;
+          } else {
+            width = Math.round((width * maxSize) / height);
+            height = maxSize;
+          }
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          reject(new Error('Erro ao processar imagem no navegador.'));
+          return;
+        }
+        ctx.drawImage(img, 0, 0, width, height);
+        const outputMime = file.type === 'image/png' ? 'image/png' : 'image/webp';
+        resolve(canvas.toDataURL(outputMime, 0.85));
+      };
+      img.src = String(reader.result || '');
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
 export const ConfiguracoesView: React.FC<ConfiguracoesViewProps> = ({ onTriggerToast }) => {
   const { activeTenant, updateTenant } = useTenant();
   const [searchParams, setSearchParams] = useSearchParams();
+  const logoInputRef = useRef<HTMLInputElement>(null);
 
-  // Tab persistence via URL search param + localStorage fallback
+  // Tab persistence via URL search param
   const currentTabFromUrl = searchParams.get('tab') as TabType | null;
-  const initialTab: TabType = (
+  const initialTab: TabType =
     currentTabFromUrl && ['geral', 'agenda', 'notificacoes', 'integracoes'].includes(currentTabFromUrl)
       ? currentTabFromUrl
-      : (localStorage.getItem('saas_config_active_tab') as TabType) || 'geral'
-  );
+      : 'geral';
 
   const [activeTab, setActiveTabState] = useState<TabType>(initialTab);
   const [isSaving, setIsSaving] = useState(false);
+  const [isUploadingLogo, setIsUploadingLogo] = useState(false);
   const [isContractModalOpen, setIsContractModalOpen] = useState(false);
 
   const setActiveTab = (tab: TabType) => {
     setActiveTabState(tab);
-    localStorage.setItem('saas_config_active_tab', tab);
     setSearchParams({ tab }, { replace: true });
   };
 
@@ -58,9 +106,9 @@ export const ConfiguracoesView: React.FC<ConfiguracoesViewProps> = ({ onTriggerT
   const [reactivationAlert, setReactivationAlert] = useState(activeTenant?.settings?.notifications?.reactivationAlert ?? true);
 
   // Form Integrações
-  const [pixKey, setPixKey] = useState(activeTenant?.settings?.pixKey || '');
+  const [pixKey, setPixKey] = useState(activeTenant?.settings?.depositPixKey || activeTenant?.settings?.pixKey || '');
   const [requireSignal, setRequireSignal] = useState(activeTenant?.settings?.allowSignalBooking ?? false);
-  const [signalValue, setSignalValue] = useState(activeTenant?.settings?.signalAmount || 30);
+  const [signalPercentage, setSignalPercentage] = useState<number>(activeTenant?.settings?.depositPercentage ?? 30);
 
   // Track loaded tenant ID to avoid wiping user edits on unrelated re-renders
   const loadedTenantIdRef = React.useRef<string | null>(null);
@@ -92,9 +140,9 @@ export const ConfiguracoesView: React.FC<ConfiguracoesViewProps> = ({ onTriggerT
     setNpsReview(activeTenant.settings?.notifications?.npsReview ?? true);
     setReactivationAlert(activeTenant.settings?.notifications?.reactivationAlert ?? true);
 
-    setPixKey(activeTenant.settings?.pixKey || '');
+    setPixKey(activeTenant.settings?.depositPixKey || activeTenant.settings?.pixKey || '');
     setRequireSignal(activeTenant.settings?.allowSignalBooking ?? false);
-    setSignalValue(activeTenant.settings?.signalAmount || 30);
+    setSignalPercentage(activeTenant.settings?.depositPercentage ?? 30);
   }, [activeTenant]);
 
   if (!activeTenant) {
@@ -122,6 +170,62 @@ export const ConfiguracoesView: React.FC<ConfiguracoesViewProps> = ({ onTriggerT
     );
   };
 
+  const handleNameChange = (nextName: string) => {
+    setName(nextName);
+    setSlug(generateSlugFromName(nextName));
+  };
+
+  const handleLogoFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    const allowedTypes = ['image/png', 'image/jpeg', 'image/webp'];
+    if (!allowedTypes.includes(file.type)) {
+      onTriggerToast('Formato inválido. Envie uma imagem PNG, JPG ou WEBP.');
+      e.target.value = '';
+      return;
+    }
+
+    if (file.size > 5 * 1024 * 1024) {
+      onTriggerToast('A imagem deve ter no máximo 5 MB.');
+      e.target.value = '';
+      return;
+    }
+
+    setIsUploadingLogo(true);
+    try {
+      const optimizedDataUrl = await resizeLogoFileToDataUrl(file);
+      setLogo(optimizedDataUrl);
+      onTriggerToast('Logo carregada! Clique em "Salvar Alterações" para gravar no banco.');
+    } catch (err: any) {
+      onTriggerToast(err?.message || 'Erro ao processar a imagem da logo.');
+    } finally {
+      setIsUploadingLogo(false);
+      e.target.value = '';
+    }
+  };
+
+  const persistTenantWithUniqueSlug = async (
+    payload: Parameters<typeof updateTenant>[1]
+  ) => {
+    const baseSlug = generateSlugFromName(payload.name || name);
+    try {
+      await updateTenant(activeTenant.id, { ...payload, slug: baseSlug });
+      setSlug(baseSlug);
+    } catch (err: any) {
+      const errMsg = String(err?.message || '').toLowerCase();
+      const isSlugConflict =
+        err?.code === '23505' || errMsg.includes('duplicate') || errMsg.includes('slug');
+      if (isSlugConflict) {
+        const fallbackSlug = `${baseSlug}-${activeTenant.id.slice(0, 4).toLowerCase()}`;
+        await updateTenant(activeTenant.id, { ...payload, slug: fallbackSlug });
+        setSlug(fallbackSlug);
+        return;
+      }
+      throw err;
+    }
+  };
+
   const handleSaveGeneral = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     setIsSaving(true);
@@ -130,19 +234,18 @@ export const ConfiguracoesView: React.FC<ConfiguracoesViewProps> = ({ onTriggerT
         ...activeTenant.settings,
         primaryColor,
       };
-      await updateTenant(activeTenant.id, {
-        name,
-        slug,
+      await persistTenantWithUniqueSlug({
+        name: name.trim(),
         ownerPhone: phone,
         ownerEmail: email,
         address,
         logo,
         settings: updatedSettings,
       });
-      onTriggerToast('Informações e identidade visual salvas com sucesso!');
-    } catch (err) {
+      onTriggerToast('Informações, link automático e logo salvos no banco com sucesso!');
+    } catch (err: any) {
       console.error(err);
-      onTriggerToast('Erro ao salvar alterações.');
+      onTriggerToast(err?.message || 'Erro ao salvar alterações.');
     } finally {
       setIsSaving(false);
     }
@@ -203,19 +306,23 @@ export const ConfiguracoesView: React.FC<ConfiguracoesViewProps> = ({ onTriggerT
     if (e) e.preventDefault();
     setIsSaving(true);
     try {
+      const clampedPct = Math.min(100, Math.max(1, Number(signalPercentage) || 30));
       const updatedSettings = {
         ...activeTenant.settings,
-        pixKey,
+        pixKey: pixKey.trim(),
+        depositPixKey: pixKey.trim(),
         allowSignalBooking: requireSignal,
-        signalAmount: Number(signalValue),
+        depositType: 'percentage' as const,
+        depositPercentage: clampedPct,
       };
       await updateTenant(activeTenant.id, {
         settings: updatedSettings,
       });
-      onTriggerToast('Integrações e pagamentos Pix atualizados com sucesso!');
-    } catch (err) {
+      setSignalPercentage(clampedPct);
+      onTriggerToast('Integrações e percentual de sinal Pix salvos no banco com sucesso!');
+    } catch (err: any) {
       console.error(err);
-      onTriggerToast('Erro ao salvar integrações.');
+      onTriggerToast(err?.message || 'Erro ao salvar integrações.');
     } finally {
       setIsSaving(false);
     }
@@ -225,6 +332,7 @@ export const ConfiguracoesView: React.FC<ConfiguracoesViewProps> = ({ onTriggerT
   const handleSaveAll = async () => {
     setIsSaving(true);
     try {
+      const clampedPct = Math.min(100, Math.max(1, Number(signalPercentage) || 30));
       const updatedSettings = {
         ...activeTenant.settings,
         primaryColor,
@@ -241,13 +349,14 @@ export const ConfiguracoesView: React.FC<ConfiguracoesViewProps> = ({ onTriggerT
           npsReview,
           reactivationAlert,
         },
-        pixKey,
+        pixKey: pixKey.trim(),
+        depositPixKey: pixKey.trim(),
         allowSignalBooking: requireSignal,
-        signalAmount: Number(signalValue),
+        depositType: 'percentage' as const,
+        depositPercentage: clampedPct,
       };
-      await updateTenant(activeTenant.id, {
-        name,
-        slug,
+      await persistTenantWithUniqueSlug({
+        name: name.trim(),
         ownerPhone: phone,
         ownerEmail: email,
         address,
@@ -255,16 +364,17 @@ export const ConfiguracoesView: React.FC<ConfiguracoesViewProps> = ({ onTriggerT
         settings: updatedSettings,
       });
       onTriggerToast('Todas as configurações foram salvas com sucesso!');
-    } catch (err) {
+    } catch (err: any) {
       console.error(err);
-      onTriggerToast('Erro ao salvar configurações.');
+      onTriggerToast(err?.message || 'Erro ao salvar configurações.');
     } finally {
       setIsSaving(false);
     }
   };
 
-  const bookingUrl = `${window.location.origin}/agendar/${activeTenant.slug || slug}`;
-  const portalUrl = `${window.location.origin}/portal/${activeTenant.slug || slug}`;
+  const effectiveSlug = slug || activeTenant.slug;
+  const bookingUrl = `${window.location.origin}/agendar/${effectiveSlug}`;
+  const portalUrl = `${window.location.origin}/portal/${effectiveSlug}`;
 
   const copyToClipboard = (text: string, label: string) => {
     navigator.clipboard?.writeText(text);
@@ -389,7 +499,7 @@ export const ConfiguracoesView: React.FC<ConfiguracoesViewProps> = ({ onTriggerT
                     <span className="material-symbols-outlined text-[1.125rem]">content_copy</span>
                   </button>
                   <a
-                    href={`/agendar/${activeTenant.slug || slug}`}
+                    href={`/agendar/${activeTenant.slug || effectiveSlug}`}
                     target="_blank"
                     rel="noreferrer"
                     className="p-1.5 rounded-lg text-slate-600 hover:bg-slate-100 text-xs font-semibold"
@@ -415,7 +525,7 @@ export const ConfiguracoesView: React.FC<ConfiguracoesViewProps> = ({ onTriggerT
                     <span className="material-symbols-outlined text-[1.125rem]">content_copy</span>
                   </button>
                   <a
-                    href={`/portal/${activeTenant.slug || slug}`}
+                    href={`/portal/${activeTenant.slug || effectiveSlug}`}
                     target="_blank"
                     rel="noreferrer"
                     className="p-1.5 rounded-lg text-slate-600 hover:bg-slate-100 text-xs font-semibold"
@@ -434,14 +544,19 @@ export const ConfiguracoesView: React.FC<ConfiguracoesViewProps> = ({ onTriggerT
               <input
                 type="text"
                 value={name}
-                onChange={(e) => setName(e.target.value)}
+                onChange={(e) => handleNameChange(e.target.value)}
                 required
                 className="w-full px-3.5 py-2.5 rounded-xl border border-[#eaedff] text-sm focus:outline-none focus:border-[#7c3aed]"
               />
             </div>
 
             <div>
-              <label className="block text-xs font-bold text-[#131b2e] mb-1">Slug do Link (identificador da URL)</label>
+              <label className="block text-xs font-bold text-[#131b2e] mb-1 flex items-center gap-1.5">
+                <span>Slug do Link (gerado automaticamente)</span>
+                <span className="material-symbols-outlined text-xs text-slate-400" title="Gerado automaticamente pelo Nome Fantasia">
+                  lock
+                </span>
+              </label>
               <div className="flex items-center">
                 <span className="px-3 py-2.5 bg-slate-100 border border-r-0 border-[#eaedff] rounded-l-xl text-xs text-slate-500 font-mono">
                   /agendar/
@@ -449,30 +564,68 @@ export const ConfiguracoesView: React.FC<ConfiguracoesViewProps> = ({ onTriggerT
                 <input
                   type="text"
                   value={slug}
-                  onChange={(e) => setSlug(e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, ''))}
-                  required
-                  className="flex-1 px-3.5 py-2.5 rounded-r-xl border border-[#eaedff] text-sm font-mono focus:outline-none focus:border-[#7c3aed]"
+                  readOnly
+                  tabIndex={-1}
+                  className="flex-1 px-3.5 py-2.5 rounded-r-xl border border-[#eaedff] bg-slate-50 text-slate-600 text-sm font-mono cursor-not-allowed select-all focus:outline-none"
                 />
               </div>
+              <p className="text-[11px] text-[#7b7487] mt-1">
+                Atualiza automaticamente conforme o Nome Fantasia para evitar erros na URL.
+              </p>
             </div>
 
             <div>
-              <label className="block text-xs font-bold text-[#131b2e] mb-1">URL do Logotipo da Empresa</label>
-              <div className="flex items-center gap-3">
+              <label className="block text-xs font-bold text-[#131b2e] mb-1">Logotipo da Empresa</label>
+              <div className="flex items-center gap-3 p-2.5 rounded-xl border border-[#eaedff] bg-[#f8f9ff]">
                 {logo ? (
-                  <img src={logo} alt="Logo" className="w-10 h-10 rounded-xl object-cover border border-slate-200 shrink-0" />
+                  <img
+                    src={logo}
+                    alt="Logo da empresa"
+                    className="w-12 h-12 rounded-xl object-cover border border-slate-200 bg-white shrink-0 shadow-2xs"
+                  />
                 ) : (
-                  <div className="w-10 h-10 rounded-xl bg-slate-100 text-slate-400 flex items-center justify-center shrink-0">
-                    <span className="material-symbols-outlined text-[1.25rem]">image</span>
+                  <div className="w-12 h-12 rounded-xl bg-white border border-dashed border-slate-300 text-slate-400 flex items-center justify-center shrink-0">
+                    <span className="material-symbols-outlined text-[1.5rem]">image</span>
                   </div>
                 )}
+
                 <input
-                  type="url"
-                  value={logo}
-                  onChange={(e) => setLogo(e.target.value)}
-                  placeholder="https://suaempresa.com.br/logo.png"
-                  className="flex-1 px-3.5 py-2.5 rounded-xl border border-[#eaedff] text-sm focus:outline-none focus:border-[#7c3aed]"
+                  ref={logoInputRef}
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  onChange={handleLogoFileSelected}
+                  className="hidden"
                 />
+
+                <div className="flex-1 min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={isUploadingLogo}
+                      onClick={() => logoInputRef.current?.click()}
+                      className="px-3.5 py-2 rounded-xl bg-[#7c3aed] hover:bg-[#630ed4] text-white text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
+                    >
+                      <span className="material-symbols-outlined text-sm">upload</span>
+                      {isUploadingLogo ? 'Processando...' : logo ? 'Trocar Logo' : 'Enviar Logo'}
+                    </button>
+
+                    {logo && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setLogo('');
+                          onTriggerToast('Logo removida. Clique em "Salvar Alterações" para confirmar.');
+                        }}
+                        className="px-3 py-2 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-semibold transition-colors cursor-pointer"
+                      >
+                        Remover
+                      </button>
+                    )}
+                  </div>
+                  <p className="text-[11px] text-[#7b7487] mt-1">
+                    PNG, JPG ou WEBP (até 5 MB). Otimizado automaticamente.
+                  </p>
+                </div>
               </div>
             </div>
 
@@ -823,15 +976,42 @@ export const ConfiguracoesView: React.FC<ConfiguracoesViewProps> = ({ onTriggerT
             </div>
 
             <div>
-              <label className="block text-xs font-bold text-[#131b2e] mb-1">Valor do Sinal de Reserva (R$)</label>
-              <input
-                type="number"
-                value={signalValue}
-                onChange={(e) => setSignalValue(Number(e.target.value))}
-                min="0"
-                step="0.5"
-                className="w-full px-3.5 py-2.5 rounded-xl border border-[#eaedff] text-sm font-bold text-[#7c3aed] focus:outline-none"
-              />
+              <label className="block text-xs font-bold text-[#131b2e] mb-1">
+                Sinal de Reserva (% sobre o valor do serviço)
+              </label>
+              <div className="relative flex items-center">
+                <input
+                  type="number"
+                  value={signalPercentage}
+                  onChange={(e) => setSignalPercentage(Math.min(100, Math.max(0, Number(e.target.value))))}
+                  min="1"
+                  max="100"
+                  step="1"
+                  className="w-full pl-3.5 pr-10 py-2.5 rounded-xl border border-[#eaedff] text-sm font-bold text-[#7c3aed] focus:outline-none focus:border-[#7c3aed]"
+                />
+                <span className="absolute right-3.5 text-sm font-extrabold text-[#7b7487]">%</span>
+              </div>
+              <div className="flex items-center justify-between gap-2 mt-2 flex-wrap">
+                <div className="flex items-center gap-1.5">
+                  {[20, 30, 50, 100].map((pct) => (
+                    <button
+                      key={pct}
+                      type="button"
+                      onClick={() => setSignalPercentage(pct)}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-colors cursor-pointer ${
+                        signalPercentage === pct
+                          ? 'bg-[#7c3aed] text-white border-[#7c3aed]'
+                          : 'bg-[#f8f9fa] text-[#4a4455] border-[#eaedff] hover:border-[#7c3aed]'
+                      }`}
+                    >
+                      {pct}%
+                    </button>
+                  ))}
+                </div>
+                <span className="text-[11px] text-[#7b7487]">
+                  Ex.: em R$ 100,00 → sinal de <strong className="text-[#131b2e]">R$ {((100 * (Number(signalPercentage) || 0)) / 100).toFixed(2).replace('.', ',')}</strong>
+                </span>
+              </div>
             </div>
           </div>
 

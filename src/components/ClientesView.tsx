@@ -18,11 +18,47 @@ interface ClientesViewProps {
 interface ClientTimelineEvent {
   id: string;
   date: string;
+  sortKey: string;
   service: string;
   professional: string;
   price: number;
   status: 'CONCLUIDO' | 'CONFIRMADO' | 'NAO_COMPARECEU' | 'CANCELADO';
   notes?: string;
+}
+
+interface EnrichedClient extends Client {
+  completedCount: number;
+  noShowCount: number;
+}
+
+function formatBrDate(isoDate?: string): string {
+  if (!isoDate) return 'Hoje';
+  if (isoDate.includes('/')) return isoDate;
+  const clean = isoDate.split('T')[0];
+  const parts = clean.split('-');
+  if (parts.length === 3) {
+    return `${parts[2].padStart(2, '0')}/${parts[1].padStart(2, '0')}/${parts[0]}`;
+  }
+  return isoDate;
+}
+
+function doesAppointmentBelongToClient(apt: Appointment, client: Client): boolean {
+  if (apt.clientId && client.id && apt.clientId === client.id) {
+    return true;
+  }
+  const clientPhoneDigits = (client.phone || '').replace(/\D/g, '');
+  const aptPhoneDigits = (apt.clientPhone || '').replace(/\D/g, '');
+  if (clientPhoneDigits.length >= 8 && aptPhoneDigits.length >= 8) {
+    if (clientPhoneDigits.slice(-8) === aptPhoneDigits.slice(-8)) {
+      return true;
+    }
+  }
+  const clientNameNorm = (client.name || '').trim().toLowerCase();
+  const aptNameNorm = (apt.clientName || '').trim().toLowerCase();
+  if (clientNameNorm && aptNameNorm && clientNameNorm === aptNameNorm) {
+    return true;
+  }
+  return false;
 }
 
 export const ClientesView: React.FC<ClientesViewProps> = ({
@@ -38,7 +74,8 @@ export const ClientesView: React.FC<ClientesViewProps> = ({
   const { activeTenant } = useTenant();
   const [searchTerm, setSearchTerm] = useState('');
   const [activeTab, setActiveTab] = useState<string>('todos');
-  const [selectedClient, setSelectedClient] = useState<Client | null>(null);
+  const [selectedClient, setSelectedClient] = useState<EnrichedClient | null>(null);
+  const [timelineFilter, setTimelineFilter] = useState<'todos' | 'concluidos'>('todos');
 
   // Notes state inside medical/aesthetic chart
   const [clientNotes, setClientNotes] = useState<Record<string, string[]>>({});
@@ -104,27 +141,100 @@ export const ClientesView: React.FC<ClientesViewProps> = ({
     });
   }, [clientSubmissions]);
 
-  // Dynamic timeline events from real appointments
-  const selectedClientTimeline = useMemo(() => {
-    if (!selectedClient) return [];
+  // Enrich clients dynamically with real appointment history metrics
+  const enrichedClients = useMemo<EnrichedClient[]>(() => {
+    return clients.map((client) => {
+      const clientApts = appointments.filter((a) => doesAppointmentBelongToClient(a, client));
+      const completedApts = clientApts.filter((a) => a.status === 'CONCLUIDO');
+      const noShowApts = clientApts.filter((a) => a.status === 'NAO_COMPARECEU');
+      const activeApts = clientApts.filter((a) => a.status !== 'CANCELADO');
+
+      const computedTotalSpent = completedApts.reduce((sum, a) => sum + (Number(a.price) || 0), 0);
+
+      // Most recent completed appointment (or most recent active appointment)
+      const sortedByDateDesc = [...(completedApts.length > 0 ? completedApts : activeApts)].sort(
+        (a, b) => `${b.date || ''}T${b.time || '00:00'}`.localeCompare(`${a.date || ''}T${a.time || '00:00'}`)
+      );
+      const latestApt = sortedByDateDesc[0];
+
+      // Most frequent service performed by this client
+      let topService = client.favoriteService;
+      if (activeApts.length > 0) {
+        const freq: Record<string, number> = {};
+        activeApts.forEach((a) => {
+          if (a.service) freq[a.service] = (freq[a.service] || 0) + 1;
+        });
+        const best = Object.entries(freq).sort((a, b) => b[1] - a[1])[0];
+        if (best) topService = best[0];
+      }
+
+      return {
+        ...client,
+        totalSpent: computedTotalSpent > 0 ? computedTotalSpent : client.totalSpent || 0,
+        appointmentsCount: activeApts.length,
+        completedCount: completedApts.length,
+        noShowCount: noShowApts.length,
+        lastVisit: latestApt?.date ? formatBrDate(latestApt.date) : formatBrDate(client.lastVisit),
+        favoriteService: topService || 'Consulta Geral',
+      };
+    });
+  }, [clients, appointments]);
+
+  // Keep selected client drawer synced with latest enriched metrics
+  const activeSelectedClient = useMemo<EnrichedClient | null>(() => {
+    if (!selectedClient) return null;
+    return enrichedClients.find((c) => c.id === selectedClient.id) || selectedClient;
+  }, [selectedClient, enrichedClients]);
+
+  // Dynamic timeline events from real appointments (newest first)
+  const selectedClientTimeline = useMemo<ClientTimelineEvent[]>(() => {
+    if (!activeSelectedClient) return [];
     const clientApts = appointments.filter((a) =>
-      (a.clientName && selectedClient.name && a.clientName.toLowerCase().includes(selectedClient.name.toLowerCase())) ||
-      (selectedClient.name && a.clientName && selectedClient.name.toLowerCase().includes(a.clientName.toLowerCase())) ||
-      (selectedClient.phone && a.clientPhone && a.clientPhone.replace(/\D/g, '').includes(selectedClient.phone.replace(/\D/g, '')))
+      doesAppointmentBelongToClient(a, activeSelectedClient)
     );
 
-    return clientApts.map((a) => ({
-      id: a.id,
-      date: `${a.date || 'Hoje'} às ${a.time}`,
-      service: a.service,
-      professional: a.professional,
-      price: a.price,
-      status: (a.status === 'CONCLUIDO' ? 'CONCLUIDO' : a.status === 'CANCELADO' ? 'CANCELADO' : 'CONFIRMADO') as any,
-      notes: `Procedimento realizado com ${a.professional}.`,
-    }));
-  }, [selectedClient, appointments]);
+    return clientApts
+      .map((a): ClientTimelineEvent => {
+        const normalizedStatus: ClientTimelineEvent['status'] =
+          a.status === 'CONCLUIDO'
+            ? 'CONCLUIDO'
+            : a.status === 'CANCELADO'
+            ? 'CANCELADO'
+            : a.status === 'NAO_COMPARECEU'
+            ? 'NAO_COMPARECEU'
+            : 'CONFIRMADO';
 
-  const clientList = clients;
+        return {
+          id: a.id,
+          date: `${formatBrDate(a.date)} às ${a.time || '00:00'}`,
+          sortKey: `${a.date || '0000-00-00'}T${a.time || '00:00'}`,
+          service: a.service,
+          professional: a.professional,
+          price: Number(a.price) || 0,
+          status: normalizedStatus,
+          notes:
+            a.notes && a.notes.trim()
+              ? a.notes.trim()
+              : normalizedStatus === 'CONCLUIDO'
+              ? `Procedimento concluído com ${a.professional}.`
+              : normalizedStatus === 'CANCELADO'
+              ? `Agendamento cancelado (${a.professional}).`
+              : normalizedStatus === 'NAO_COMPARECEU'
+              ? `Cliente não compareceu ao horário com ${a.professional}.`
+              : `Agendado com ${a.professional}.`,
+        };
+      })
+      .sort((a, b) => b.sortKey.localeCompare(a.sortKey));
+  }, [activeSelectedClient, appointments]);
+
+  const visibleTimelineEvents = useMemo(() => {
+    if (timelineFilter === 'concluidos') {
+      return selectedClientTimeline.filter((ev) => ev.status === 'CONCLUIDO');
+    }
+    return selectedClientTimeline;
+  }, [selectedClientTimeline, timelineFilter]);
+
+  const clientList = enrichedClients;
   const filteredClients = clientList.filter((client) => {
     const matchesSearch =
       client.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
@@ -150,17 +260,17 @@ export const ClientesView: React.FC<ClientesViewProps> = ({
     onTriggerToast('Nova anotação registrada no prontuário!');
   };
 
-  const totalClients = clients.length;
-  const activeClientsCount = clients.filter(
+  const totalClients = enrichedClients.length;
+  const activeClientsCount = enrichedClients.filter(
     (c) => c.status === 'Ativo' || (c.appointmentsCount && c.appointmentsCount > 0)
   ).length;
-  const newThisMonth = clients.filter(
+  const newThisMonth = enrichedClients.filter(
     (c) => c.status === 'Novo' || (c.lastVisit && c.lastVisit.toLowerCase().includes('hoje'))
   ).length;
   const retentionRate = totalClients > 0
-    ? Math.round(((clients.filter((c) => (c.appointmentsCount || 0) >= 2 || c.status === 'Ativo').length) / totalClients) * 100)
+    ? Math.round(((enrichedClients.filter((c) => (c.appointmentsCount || 0) >= 2 || c.status === 'Ativo').length) / totalClients) * 100)
     : 100;
-  const inactiveCount = clients.filter(
+  const inactiveCount = enrichedClients.filter(
     (c) => c.status?.toLowerCase().includes('sem retorno') || c.status?.toLowerCase().includes('inativo')
   ).length;
 
@@ -588,19 +698,19 @@ export const ClientesView: React.FC<ClientesViewProps> = ({
                 <div className="p-3.5 rounded-xl bg-[#f2f3ff] border border-[#eaedff] text-center">
                   <span className="text-[0.6875rem] text-[#7b7487] font-medium block">Total Gasto (LTV)</span>
                   <span className="text-base font-extrabold text-emerald-700 mt-0.5 block">
-                    R$ {selectedClient.totalSpent.toFixed(2)}
+                    R$ {(activeSelectedClient?.totalSpent ?? selectedClient.totalSpent).toFixed(2)}
                   </span>
                 </div>
                 <div className="p-3.5 rounded-xl bg-[#f2f3ff] border border-[#eaedff] text-center">
-                  <span className="text-[0.6875rem] text-[#7b7487] font-medium block">Atendimentos</span>
+                  <span className="text-[0.6875rem] text-[#7b7487] font-medium block">Procedimentos</span>
                   <span className="text-base font-extrabold text-[#630ed4] mt-0.5 block">
-                    3 realizados
+                    {activeSelectedClient?.completedCount ?? 0} realizado{(activeSelectedClient?.completedCount ?? 0) === 1 ? '' : 's'}
                   </span>
                 </div>
                 <div className="p-3.5 rounded-xl bg-[#f2f3ff] border border-[#eaedff] text-center">
                   <span className="text-[0.6875rem] text-[#7b7487] font-medium block">Faltas (No-Show)</span>
                   <span className="text-base font-extrabold text-rose-600 mt-0.5 block">
-                    0 faltas
+                    {activeSelectedClient?.noShowCount ?? 0} falta{(activeSelectedClient?.noShowCount ?? 0) === 1 ? '' : 's'}
                   </span>
                 </div>
               </div>
@@ -854,33 +964,99 @@ export const ClientesView: React.FC<ClientesViewProps> = ({
 
               {/* Linha do Tempo de Atendimentos (Timeline Cronológica) */}
               <div className="flex flex-col gap-3">
-                <h3 className="font-bold text-sm text-[#131b2e] flex items-center gap-1.5">
-                  <span className="material-symbols-outlined text-[1.125rem] text-[#630ed4]">history</span>
-                  Histórico de Consultas & Procedimentos
-                </h3>
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <h3 className="font-bold text-sm text-[#131b2e] flex items-center gap-1.5">
+                    <span className="material-symbols-outlined text-[1.125rem] text-[#630ed4]">history</span>
+                    Histórico de Procedimentos ({selectedClientTimeline.length})
+                  </h3>
+                  <div className="flex items-center gap-1 bg-[#f2f3ff] p-0.5 rounded-lg border border-[#eaedff]">
+                    <button
+                      type="button"
+                      onClick={() => setTimelineFilter('todos')}
+                      className={`px-2 py-1 rounded-md text-[11px] font-semibold transition-colors cursor-pointer ${
+                        timelineFilter === 'todos'
+                          ? 'bg-white text-[#630ed4] shadow-2xs'
+                          : 'text-[#7b7487] hover:text-[#131b2e]'
+                      }`}
+                    >
+                      Todos ({selectedClientTimeline.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setTimelineFilter('concluidos')}
+                      className={`px-2 py-1 rounded-md text-[11px] font-semibold transition-colors cursor-pointer ${
+                        timelineFilter === 'concluidos'
+                          ? 'bg-white text-emerald-700 shadow-2xs'
+                          : 'text-[#7b7487] hover:text-[#131b2e]'
+                      }`}
+                    >
+                      Concluídos ({activeSelectedClient?.completedCount ?? 0})
+                    </button>
+                  </div>
+                </div>
 
                 <div className="relative pl-6 flex flex-col gap-4 before:absolute before:left-2 before:top-2 before:bottom-2 before:w-0.5 before:bg-[#eaedff]">
-                  {selectedClientTimeline.length === 0 ? (
-                    <p className="text-xs text-[#7b7487] italic py-2">Nenhum atendimento anterior registrado para este cliente.</p>
+                  {visibleTimelineEvents.length === 0 ? (
+                    <p className="text-xs text-[#7b7487] italic py-2">
+                      {timelineFilter === 'concluidos'
+                        ? 'Nenhum procedimento concluído ainda. Ao finalizar um atendimento na Agenda, ele aparecerá aqui automaticamente.'
+                        : 'Nenhum atendimento registrado para este cliente.'}
+                    </p>
                   ) : (
-                    selectedClientTimeline.map((ev) => (
-                      <div key={ev.id} className="relative flex flex-col gap-1 text-xs">
-                        <span className="absolute -left-6 top-0.5 w-4 h-4 rounded-full bg-[#7c3aed] text-white flex items-center justify-center text-[0.625rem]">
-                          •
-                        </span>
-                        <div className="flex items-center justify-between">
-                          <span className="font-bold text-[#131b2e]">{ev.service}</span>
-                          <span className="font-bold text-emerald-700">R$ {ev.price.toFixed(2)}</span>
+                    visibleTimelineEvents.map((ev) => {
+                      const dotClass =
+                        ev.status === 'CONCLUIDO'
+                          ? 'bg-emerald-600'
+                          : ev.status === 'CANCELADO'
+                          ? 'bg-slate-400'
+                          : ev.status === 'NAO_COMPARECEU'
+                          ? 'bg-rose-500'
+                          : 'bg-[#7c3aed]';
+
+                      const badgeClass =
+                        ev.status === 'CONCLUIDO'
+                          ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                          : ev.status === 'CANCELADO'
+                          ? 'bg-slate-100 text-slate-600 border-slate-200'
+                          : ev.status === 'NAO_COMPARECEU'
+                          ? 'bg-rose-50 text-rose-700 border-rose-200'
+                          : 'bg-purple-50 text-[#630ed4] border-purple-200';
+
+                      const statusLabel =
+                        ev.status === 'CONCLUIDO'
+                          ? 'Concluído'
+                          : ev.status === 'CANCELADO'
+                          ? 'Cancelado'
+                          : ev.status === 'NAO_COMPARECEU'
+                          ? 'Faltou'
+                          : 'Agendado';
+
+                      return (
+                        <div key={ev.id} className="relative flex flex-col gap-1 text-xs">
+                          <span
+                            className={`absolute -left-6 top-0.5 w-4 h-4 rounded-full ${dotClass} text-white flex items-center justify-center text-[0.625rem]`}
+                          >
+                            •
+                          </span>
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <span className="font-bold text-[#131b2e] truncate">{ev.service}</span>
+                              <span className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold border shrink-0 ${badgeClass}`}>
+                                {statusLabel}
+                              </span>
+                            </div>
+                            <span className="font-bold text-emerald-700 shrink-0">R$ {ev.price.toFixed(2)}</span>
+                          </div>
+                          <div className="flex items-center justify-between text-[0.6875rem] text-[#7b7487]">
+                            <span>{ev.professional}</span>
+                            <span>{ev.date}</span>
+                          </div>
+                          <p className="text-[0.6875rem] text-[#4a4455] bg-[#f2f3ff] p-2 rounded-md mt-0.5 border border-[#eaedff]">
+                            {ev.notes}
+                          </p>
                         </div>
-                        <div className="flex items-center justify-between text-[0.6875rem] text-[#7b7487]">
-                          <span>{ev.professional}</span>
-                          <span>{ev.date}</span>
-                        </div>
-                        <p className="text-[0.6875rem] text-[#4a4455] bg-[#f2f3ff] p-2 rounded-md mt-0.5 border border-[#eaedff]">
-                          {ev.notes}
-                        </p>
-                      </div>
-                    ))
+                      );
+                    })
                   )}
                 </div>
               </div>

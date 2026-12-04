@@ -138,7 +138,7 @@ export const ChatbotFlowView: React.FC<ChatbotFlowViewProps> = ({
   });
 
   const [isSaving, setIsSaving] = useState(false);
-  const [selectedNodeId, setSelectedNodeId] = useState<string | null>('node-welcome');
+  const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [showSimulator, setShowSimulator] = useState<boolean>(true);
 
   // Webhook Modal & Z-API Sync State
@@ -175,10 +175,11 @@ export const ChatbotFlowView: React.FC<ChatbotFlowViewProps> = ({
   };
 
   // Canvas Pan & Zoom State
-  const [zoom, setZoom] = useState<number>(1);
-  const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const [zoom, setZoom] = useState<number>(0.75);
+  const [pan, setPan] = useState<{ x: number; y: number }>({ x: 16, y: 16 });
   const [isPanning, setIsPanning] = useState(false);
   const panStartRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+  const hasAutoFittedRef = useRef(false);
 
   // Dragging a node in canvas
   const [draggingNodeId, setDraggingNodeId] = useState<string | null>(null);
@@ -252,18 +253,99 @@ export const ChatbotFlowView: React.FC<ChatbotFlowViewProps> = ({
     if (window.confirm('Deseja restaurar o fluxo de atendimento pré-definido? Suas alterações não salvas serão substituídas.')) {
       const def = createDefaultFlow(activeTenant?.name || 'nossa empresa', activeTenant?.slug || 'empresa');
       setFlowConfig(def);
-      setSelectedNodeId('node-welcome');
+      setSelectedNodeId(null);
+      handleFitToView(def.nodes);
       onTriggerToast('Modelo de fluxo pré-definido restaurado com sucesso!');
     }
   };
 
-  // Node Drag Handlers
+  // Fit entire flow nicely inside the visible canvas
+  const handleFitToView = (nodesToFit: ChatbotNode[] = flowConfig.nodes) => {
+    if (!canvasRef.current || nodesToFit.length === 0) {
+      setZoom(0.75);
+      setPan({ x: 20, y: 20 });
+      return;
+    }
+
+    const rect = canvasRef.current.getBoundingClientRect();
+    const canvasWidth = Math.max(320, rect.width);
+    const canvasHeight = Math.max(320, rect.height);
+
+    const NODE_WIDTH = 280;
+    const ESTIMATED_NODE_HEIGHT = 240;
+
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+
+    nodesToFit.forEach((n) => {
+      if (n.x < minX) minX = n.x;
+      if (n.y < minY) minY = n.y;
+      if (n.x + NODE_WIDTH > maxX) maxX = n.x + NODE_WIDTH;
+      if (n.y + ESTIMATED_NODE_HEIGHT > maxY) maxY = n.y + ESTIMATED_NODE_HEIGHT;
+    });
+
+    const contentWidth = Math.max(1, maxX - minX);
+    const contentHeight = Math.max(1, maxY - minY);
+    const paddingX = 64;
+    const paddingY = 84;
+
+    const scaleX = (canvasWidth - paddingX * 2) / contentWidth;
+    const scaleY = (canvasHeight - paddingY * 2) / contentHeight;
+    const nextZoom = Math.min(1, Math.max(0.25, Math.min(scaleX, scaleY)));
+
+    const centeredX = (canvasWidth - contentWidth * nextZoom) / 2 - minX * nextZoom;
+    const centeredY = (canvasHeight - contentHeight * nextZoom) / 2 - minY * nextZoom;
+
+    setZoom(Number(nextZoom.toFixed(2)));
+    setPan({ x: Math.round(centeredX), y: Math.round(centeredY) });
+  };
+
+  useEffect(() => {
+    if (!hasAutoFittedRef.current && flowConfig.nodes.length > 0 && canvasRef.current) {
+      hasAutoFittedRef.current = true;
+      handleFitToView(flowConfig.nodes);
+    }
+  }, [flowConfig.nodes.length]);
+
+  const handleZoomBy = (delta: number) => {
+    setZoom((z) => {
+      const next = Math.min(1.8, Math.max(0.25, Number((z + delta).toFixed(2))));
+      return next;
+    });
+  };
+
+  const handleCanvasWheel = (e: React.WheelEvent) => {
+    if (!canvasRef.current) return;
+    e.preventDefault();
+    const delta = e.deltaY < 0 ? 0.08 : -0.08;
+    setZoom((prevZoom) => {
+      const nextZoom = Math.min(1.8, Math.max(0.25, Number((prevZoom + delta).toFixed(2))));
+      if (nextZoom === prevZoom) return prevZoom;
+
+      const rect = canvasRef.current!.getBoundingClientRect();
+      const cursorX = e.clientX - rect.left;
+      const cursorY = e.clientY - rect.top;
+
+      setPan((prevPan) => {
+        const ratio = nextZoom / prevZoom;
+        return {
+          x: Math.round(cursorX - (cursorX - prevPan.x) * ratio),
+          y: Math.round(cursorY - (cursorY - prevPan.y) * ratio),
+        };
+      });
+
+      return nextZoom;
+    });
+  };
+
+  // Node Drag Handlers (clicking a node only drags it; editing is opened via the pencil button)
   const handleNodeMouseDown = (e: React.MouseEvent, nodeId: string) => {
     e.stopPropagation();
     const node = flowConfig.nodes.find((n) => n.id === nodeId);
     if (!node) return;
 
-    setSelectedNodeId(nodeId);
     setDraggingNodeId(nodeId);
     dragStartPosRef.current = {
       mouseX: e.clientX,
@@ -304,10 +386,15 @@ export const ChatbotFlowView: React.FC<ChatbotFlowViewProps> = ({
   };
 
   const handleCanvasMouseDown = (e: React.MouseEvent) => {
-    if (e.target === canvasRef.current || (e.target as HTMLElement).tagName === 'svg') {
+    const target = e.target as HTMLElement;
+    const isCanvasBackground =
+      target === canvasRef.current ||
+      target.dataset?.canvasBg === 'true' ||
+      target.tagName === 'svg';
+
+    if (isCanvasBackground) {
       setIsPanning(true);
       panStartRef.current = { x: e.clientX, y: e.clientY };
-      setSelectedNodeId(null);
     }
   };
 
@@ -334,9 +421,9 @@ export const ChatbotFlowView: React.FC<ChatbotFlowViewProps> = ({
       delay: 'Aguardando 2 segundos com indicador de digitando...',
     };
 
-    // Calculate position near center or offset from current view
-    const spawnX = Math.round(200 - pan.x + Math.random() * 80);
-    const spawnY = Math.round(200 - pan.y + Math.random() * 80);
+    // Calculate position near visible center accounting for pan & zoom
+    const spawnX = Math.max(20, Math.round((180 - pan.x) / zoom + Math.random() * 80));
+    const spawnY = Math.max(20, Math.round((160 - pan.y) / zoom + Math.random() * 80));
 
     const newNode: ChatbotNode = {
       id: newId,
@@ -790,8 +877,8 @@ export const ChatbotFlowView: React.FC<ChatbotFlowViewProps> = ({
         <div className="ml-auto flex items-center gap-1 border-l border-slate-200 pl-3">
           <button
             type="button"
-            onClick={() => setZoom((z) => Math.max(0.6, z - 0.1))}
-            className="p-1.5 rounded-lg text-slate-600 hover:bg-slate-100"
+            onClick={() => handleZoomBy(-0.1)}
+            className="p-1.5 rounded-lg text-slate-600 hover:bg-slate-100 cursor-pointer"
             title="Reduzir Zoom"
           >
             <span className="material-symbols-outlined text-base">zoom_out</span>
@@ -801,22 +888,20 @@ export const ChatbotFlowView: React.FC<ChatbotFlowViewProps> = ({
           </span>
           <button
             type="button"
-            onClick={() => setZoom((z) => Math.min(1.4, z + 0.1))}
-            className="p-1.5 rounded-lg text-slate-600 hover:bg-slate-100"
+            onClick={() => handleZoomBy(0.1)}
+            className="p-1.5 rounded-lg text-slate-600 hover:bg-slate-100 cursor-pointer"
             title="Aumentar Zoom"
           >
             <span className="material-symbols-outlined text-base">zoom_in</span>
           </button>
           <button
             type="button"
-            onClick={() => {
-              setZoom(1);
-              setPan({ x: 0, y: 0 });
-            }}
-            className="p-1.5 rounded-lg text-slate-600 hover:bg-slate-100 ml-1 text-xs font-bold"
-            title="Centralizar Visualização"
+            onClick={() => handleFitToView()}
+            className="px-2 py-1 rounded-lg text-purple-700 bg-purple-50 hover:bg-purple-100 ml-1 text-xs font-bold flex items-center gap-1 cursor-pointer"
+            title="Enquadrar todo o fluxo na tela"
           >
-            Reset
+            <span className="material-symbols-outlined text-sm">fit_screen</span>
+            Ver Tudo
           </button>
         </div>
       </div>
@@ -828,25 +913,76 @@ export const ChatbotFlowView: React.FC<ChatbotFlowViewProps> = ({
         {/* ========================================================================= */}
         <div
           className={`bg-slate-900 rounded-3xl border border-slate-800 relative overflow-hidden shadow-inner select-none transition-all ${
-            showSimulator ? 'lg:col-span-8' : 'lg:col-span-12'
-          }`}
+            isPanning ? 'cursor-grabbing' : 'cursor-grab'
+          } ${showSimulator ? 'lg:col-span-8' : 'lg:col-span-12'}`}
           style={{
             backgroundImage: `radial-gradient(circle, rgba(255,255,255,0.08) 1.5px, transparent 1.5px)`,
             backgroundSize: `${24 * zoom}px ${24 * zoom}px`,
+            backgroundPosition: `${pan.x}px ${pan.y}px`,
           }}
           ref={canvasRef}
           onMouseDown={handleCanvasMouseDown}
           onMouseMove={handleCanvasMouseMove}
           onMouseUp={handleCanvasMouseUp}
+          onMouseLeave={handleCanvasMouseUp}
+          onWheel={handleCanvasWheel}
         >
           {/* Instrução visual flutuante */}
-          <div className="absolute top-4 left-4 z-10 bg-slate-800/80 backdrop-blur-md px-3 py-1.5 rounded-xl border border-white/10 text-[11px] text-slate-300 flex items-center gap-2 pointer-events-none shadow-sm">
+          <div className="absolute top-4 left-4 z-10 bg-slate-800/85 backdrop-blur-md px-3 py-1.5 rounded-xl border border-white/10 text-[11px] text-slate-300 flex items-center gap-2 pointer-events-none shadow-sm">
             <span className="material-symbols-outlined text-purple-400 text-sm">pan_tool</span>
-            <span>Clique e arraste os nós para organizar seu fluxo. Clique para editar o conteúdo.</span>
+            <span>Arraste os blocos ou o fundo para mover. Clique no lápis (✎) para editar.</span>
+          </div>
+
+          {/* Controles Flutuantes de Zoom dentro da caixa de fluxos */}
+          <div
+            onMouseDown={(e) => e.stopPropagation()}
+            className="absolute bottom-4 left-4 z-20 bg-slate-800/90 backdrop-blur-md px-2 py-1.5 rounded-2xl border border-white/15 shadow-lg flex items-center gap-1 text-white"
+          >
+            <button
+              type="button"
+              onClick={() => handleZoomBy(-0.1)}
+              className="w-7 h-7 rounded-xl hover:bg-white/10 flex items-center justify-center transition-colors cursor-pointer"
+              title="Diminuir zoom"
+            >
+              <span className="material-symbols-outlined text-base">remove</span>
+            </button>
+            <span className="text-[11px] font-bold w-11 text-center tabular-nums">
+              {Math.round(zoom * 100)}%
+            </span>
+            <button
+              type="button"
+              onClick={() => handleZoomBy(0.1)}
+              className="w-7 h-7 rounded-xl hover:bg-white/10 flex items-center justify-center transition-colors cursor-pointer"
+              title="Aumentar zoom"
+            >
+              <span className="material-symbols-outlined text-base">add</span>
+            </button>
+            <div className="w-px h-4 bg-white/15 mx-1" />
+            <button
+              type="button"
+              onClick={() => handleFitToView()}
+              className="px-2.5 h-7 rounded-xl bg-purple-600/80 hover:bg-purple-500 text-[11px] font-bold flex items-center gap-1 transition-colors cursor-pointer"
+              title="Enquadrar todo o fluxo"
+            >
+              <span className="material-symbols-outlined text-sm">fit_screen</span>
+              <span>Ver tudo</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setZoom(1);
+                setPan({ x: 20, y: 20 });
+              }}
+              className="px-2 h-7 rounded-xl hover:bg-white/10 text-[11px] font-semibold text-slate-300 transition-colors cursor-pointer"
+              title="Voltar para 100%"
+            >
+              100%
+            </button>
           </div>
 
           {/* Container com Transformação de Zoom e Pan */}
           <div
+            data-canvas-bg="true"
             className="w-full h-full absolute inset-0 transform-gpu"
             style={{
               transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
@@ -925,17 +1061,36 @@ export const ChatbotFlowView: React.FC<ChatbotFlowViewProps> = ({
                       </span>
                     </div>
 
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        handleDeleteNode(node.id);
-                      }}
-                      className="p-1 rounded-md text-slate-400 hover:text-rose-600 hover:bg-rose-50"
-                      title="Excluir Bloco"
-                    >
-                      <span className="material-symbols-outlined text-sm">close</span>
-                    </button>
+                    <div className="flex items-center gap-0.5 shrink-0">
+                      <button
+                        type="button"
+                        onMouseDown={(e) => e.stopPropagation()}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setSelectedNodeId((prev) => (prev === node.id ? null : node.id));
+                        }}
+                        className={`p-1 rounded-md transition-colors cursor-pointer ${
+                          isSelected
+                            ? 'text-purple-700 bg-purple-100'
+                            : 'text-slate-400 hover:text-purple-700 hover:bg-purple-50'
+                        }`}
+                        title="Editar Bloco"
+                      >
+                        <span className="material-symbols-outlined text-sm">edit</span>
+                      </button>
+                      <button
+                        type="button"
+                        onMouseDown={(e) => e.stopPropagation()}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleDeleteNode(node.id);
+                        }}
+                        className="p-1 rounded-md text-slate-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer"
+                        title="Excluir Bloco"
+                      >
+                        <span className="material-symbols-outlined text-sm">close</span>
+                      </button>
+                    </div>
                   </div>
 
                   {/* Corpo do Bloco com Conteúdo */}
@@ -1002,7 +1157,11 @@ export const ChatbotFlowView: React.FC<ChatbotFlowViewProps> = ({
 
           {/* PAINEL LATERAL DE EDIÇÃO DO NÓ SELECIONADO (DRAWER DENTRO DO CANVAS) */}
           {selectedNode && (
-            <div className="absolute top-4 right-4 bottom-4 w-80 bg-white rounded-2xl shadow-2xl border border-slate-200 z-20 flex flex-col overflow-hidden animate-in slide-in-from-right-4 duration-150">
+            <div
+              onMouseDown={(e) => e.stopPropagation()}
+              onWheel={(e) => e.stopPropagation()}
+              className="absolute top-4 right-4 bottom-4 w-80 bg-white rounded-2xl shadow-2xl border border-slate-200 z-20 flex flex-col overflow-hidden animate-in slide-in-from-right-4 duration-150"
+            >
               <div className="p-3.5 bg-slate-50 border-b border-slate-100 flex items-center justify-between">
                 <div className="flex items-center gap-1.5">
                   <span className="material-symbols-outlined text-purple-600 text-lg">edit_note</span>
@@ -1382,7 +1541,9 @@ export const ChatbotFlowView: React.FC<ChatbotFlowViewProps> = ({
                 <div>
                   <h3 className="text-lg font-bold">Conectar Chatbot ao WhatsApp Real</h3>
                   <p className="text-xs text-emerald-100">
-                    Sua Z-API já está conectada. Ative o Webhook para o Chatbot responder no WhatsApp!
+                    {(activeTenant.settings as any)?.zapiInstanceId && (activeTenant.settings as any)?.zapiToken
+                      ? 'Instância Z-API configurada. Ative o Webhook abaixo para o Chatbot responder automaticamente.'
+                      : 'Configure sua instância Z-API primeiro em WhatsApp Pro → Avançado (ou solicite ao administrador).'}
                   </p>
                 </div>
               </div>
@@ -1397,6 +1558,19 @@ export const ChatbotFlowView: React.FC<ChatbotFlowViewProps> = ({
 
             {/* Modal Body */}
             <div className="p-6 overflow-y-auto space-y-5 text-slate-800 text-xs">
+              {/* Alerta honesto quando Z-API ainda não foi configurada para esta empresa */}
+              {!((activeTenant.settings as any)?.zapiInstanceId && (activeTenant.settings as any)?.zapiToken) && (
+                <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 flex items-start gap-2.5 text-amber-900">
+                  <span className="material-symbols-outlined text-amber-600 text-lg shrink-0">warning</span>
+                  <div className="space-y-1">
+                    <p className="font-bold">Instância Z-API ainda não configurada para esta empresa</p>
+                    <p className="text-[11px] leading-relaxed">
+                      Para ativar o Chatbot no WhatsApp, a empresa precisa ter o <strong>Instance ID</strong> e o <strong>Token</strong> configurados em <strong>WhatsApp Pro → Avançado</strong> (ou provisionados pelo administrador no Super Admin).
+                    </p>
+                  </div>
+                </div>
+              )}
+
               {/* URL do Webhook da Empresa */}
               <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-3">
                 <div className="flex items-center justify-between">
@@ -1404,8 +1578,16 @@ export const ChatbotFlowView: React.FC<ChatbotFlowViewProps> = ({
                     <span className="material-symbols-outlined text-emerald-600 text-sm">link</span>
                     URL do Webhook do seu Chatbot:
                   </span>
-                  <span className="text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-300">
-                    Endpoint Ativo
+                  <span
+                    className={`text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full border ${
+                      (activeTenant.settings as any)?.zapiInstanceId && (activeTenant.settings as any)?.zapiToken
+                        ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
+                        : 'bg-amber-100 text-amber-800 border-amber-300'
+                    }`}
+                  >
+                    {(activeTenant.settings as any)?.zapiInstanceId && (activeTenant.settings as any)?.zapiToken
+                      ? 'Pronto para Ativar'
+                      : 'Aguardando Z-API'}
                   </span>
                 </div>
 
@@ -1431,7 +1613,7 @@ export const ChatbotFlowView: React.FC<ChatbotFlowViewProps> = ({
                 </div>
 
                 <p className="text-[11px] text-slate-500">
-                  Esta é a rota do seu sistema que recebe as mensagens do cliente, processa o fluxo de atendimento ManyChat e responde via Z-API.
+                  Esta é a rota de produção do sistema que recebe as mensagens do cliente, processa o fluxo do Chatbot e responde via Z-API.
                 </p>
               </div>
 
@@ -1449,8 +1631,11 @@ export const ChatbotFlowView: React.FC<ChatbotFlowViewProps> = ({
                 <button
                   type="button"
                   onClick={handleSyncWebhookWithZapi}
-                  disabled={isSyncingWebhook}
-                  className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs flex items-center justify-center gap-1.5 transition-all shadow-xs cursor-pointer shrink-0 disabled:opacity-50"
+                  disabled={
+                    isSyncingWebhook ||
+                    !((activeTenant.settings as any)?.zapiInstanceId && (activeTenant.settings as any)?.zapiToken)
+                  }
+                  className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs flex items-center justify-center gap-1.5 transition-all shadow-xs cursor-pointer shrink-0 disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   <span className="material-symbols-outlined text-sm">
                     {isSyncingWebhook ? 'sync' : 'cloud_upload'}
@@ -1459,30 +1644,30 @@ export const ChatbotFlowView: React.FC<ChatbotFlowViewProps> = ({
                 </button>
               </div>
 
-              {/* Dica para Testes em Localhost (Túnel HTTPS) */}
-              <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 space-y-2">
-                <div className="font-bold text-amber-900 flex items-center gap-1.5">
-                  <span className="material-symbols-outlined text-amber-600 text-sm">info</span>
-                  Testando no Computador Local (Localhost)?
-                </div>
-                <p className="text-[11px] text-amber-800 leading-relaxed">
-                  A Z-API está na nuvem e requer uma URL pública com HTTPS para entregar as mensagens.
-                  Se estiver rodando em <code>localhost:3000</code>, abra uma nova janela de terminal e execute:
-                </p>
-                <div className="p-2.5 rounded-xl bg-amber-900/10 border border-amber-300 font-mono text-[11px] text-amber-950 font-semibold select-all">
-                  npx localtunnel --port 3000
-                </div>
-                <p className="text-[11px] text-amber-800">
-                  Ou digite a URL pública gerada no campo abaixo para atualizar o link:
-                </p>
-                <input
-                  type="text"
-                  placeholder="Ex: https://meu-tunel.loca.lt"
-                  value={customHost}
-                  onChange={(e) => setCustomHost(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl bg-white border border-amber-300 text-xs text-amber-950 placeholder:text-amber-400 focus:outline-none focus:ring-1 focus:ring-amber-500"
-                />
-              </div>
+              {/* Dica para Testes em Localhost (exibida apenas em ambiente local) */}
+              {typeof window !== 'undefined' &&
+                (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1') && (
+                  <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 space-y-2">
+                    <div className="font-bold text-amber-900 flex items-center gap-1.5">
+                      <span className="material-symbols-outlined text-amber-600 text-sm">info</span>
+                      Testando no Computador Local (Localhost)?
+                    </div>
+                    <p className="text-[11px] text-amber-800 leading-relaxed">
+                      A Z-API está na nuvem e requer uma URL pública com HTTPS para entregar as mensagens.
+                      Se estiver rodando em <code>localhost:3000</code>, abra uma nova janela de terminal e execute:
+                    </p>
+                    <div className="p-2.5 rounded-xl bg-amber-900/10 border border-amber-300 font-mono text-[11px] text-amber-950 font-semibold select-all">
+                      npx localtunnel --port 3000
+                    </div>
+                    <input
+                      type="text"
+                      placeholder="Ex: https://meu-tunel.loca.lt"
+                      value={customHost}
+                      onChange={(e) => setCustomHost(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl bg-white border border-amber-300 text-xs text-amber-950 placeholder:text-amber-400 focus:outline-none focus:ring-1 focus:ring-amber-500"
+                    />
+                  </div>
+                )}
 
               {/* Passo a Passo */}
               <div className="space-y-2">

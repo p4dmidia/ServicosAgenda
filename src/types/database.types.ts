@@ -1285,6 +1285,45 @@ export interface Database {
         };
         Relationships: [];
       };
+      user_onboarding_progress: {
+        Row: {
+          id: string;
+          tenant_id: string;
+          user_id: string;
+          status: string;
+          current_step_id: string | null;
+          completed_step_ids: Json;
+          started_at: string | null;
+          completed_at: string | null;
+          created_at: string;
+          updated_at: string;
+        };
+        Insert: {
+          id?: string;
+          tenant_id: string;
+          user_id: string;
+          status?: string;
+          current_step_id?: string | null;
+          completed_step_ids?: Json;
+          started_at?: string | null;
+          completed_at?: string | null;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Update: {
+          id?: string;
+          tenant_id?: string;
+          user_id?: string;
+          status?: string;
+          current_step_id?: string | null;
+          completed_step_ids?: Json;
+          started_at?: string | null;
+          completed_at?: string | null;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Relationships: [];
+      };
     };
     Views: {
       public_tenant_info: {

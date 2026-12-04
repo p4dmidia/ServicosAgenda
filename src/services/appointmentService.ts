@@ -265,47 +265,52 @@ export async function createAppointmentInSupabase(
   try {
     // 2.1 Garantir/Localizar registro do cliente na tabela 'clients'
     if (!resolvedClientId) {
-      const { data: { user } } = await supabase.auth.getUser();
-      if (user) {
-        const { data: existingClient } = await supabase
+      const cleanPhone = (appointment.clientPhone || '').trim();
+      const phoneDigits = cleanPhone.replace(/\D/g, '');
+
+      if (phoneDigits.length >= 8) {
+        const { data: existingByPhone } = await supabase
           .from('clients')
-          .select('id')
+          .select('id, phone')
           .eq('tenant_id', appointment.tenantId)
-          .or(`user_id.eq.${user.id},email.eq.${user.email || ''},phone.eq.${appointment.clientPhone || ''}`)
+          .or(`phone.eq.${cleanPhone},phone.ilike.%${phoneDigits.slice(-8)}%`)
           .limit(1)
           .maybeSingle();
 
-        if (existingClient?.id) {
-          resolvedClientId = existingClient.id;
-        } else {
-          const { data: createdClient } = await supabase
-            .from('clients')
-            .insert({
-              tenant_id: appointment.tenantId,
-              user_id: user.id,
-              name: appointment.clientName,
-              phone: appointment.clientPhone || '',
-              email: user.email || null,
-              status: 'Novo',
-            })
-            .select('id')
-            .maybeSingle();
-
-          if (createdClient?.id) {
-            resolvedClientId = createdClient.id;
-          }
+        if (existingByPhone?.id) {
+          resolvedClientId = existingByPhone.id;
         }
-      } else if (appointment.clientPhone) {
-        const { data: existingClient } = await supabase
+      }
+
+      if (!resolvedClientId && appointment.clientName?.trim()) {
+        const { data: existingByName } = await supabase
           .from('clients')
           .select('id')
           .eq('tenant_id', appointment.tenantId)
-          .eq('phone', appointment.clientPhone)
+          .ilike('name', appointment.clientName.trim())
           .limit(1)
           .maybeSingle();
 
-        if (existingClient?.id) {
-          resolvedClientId = existingClient.id;
+        if (existingByName?.id && phoneDigits.length < 8) {
+          resolvedClientId = existingByName.id;
+        }
+      }
+
+      if (!resolvedClientId && appointment.clientName?.trim()) {
+        const { data: createdClient } = await supabase
+          .from('clients')
+          .insert({
+            tenant_id: appointment.tenantId,
+            name: appointment.clientName.trim(),
+            phone: cleanPhone || '',
+            notes: appointment.service || null,
+            status: 'Ativo',
+          })
+          .select('id')
+          .maybeSingle();
+
+        if (createdClient?.id) {
+          resolvedClientId = createdClient.id;
         }
       }
     }
@@ -444,14 +449,85 @@ export async function updateAppointmentStatusInSupabase(
   id: string,
   newStatus: AppointmentStatus
 ): Promise<void> {
-  const { error } = await supabase
+  const nowIso = new Date().toISOString();
+  const { data: updatedApt, error } = await supabase
     .from('appointments')
-    .update({ status: newStatus, updated_at: new Date().toISOString() })
-    .eq('id', id);
+    .update({ status: newStatus, updated_at: nowIso })
+    .eq('id', id)
+    .select('id, tenant_id, client_id, client_name, client_phone, service_name')
+    .maybeSingle();
 
   if (error) {
     console.error(`Erro ao atualizar status do agendamento ${id}:`, error);
     throw new Error(error.message || 'Não foi possível atualizar o status do agendamento.');
+  }
+
+  // Ao concluir o procedimento, garante o vínculo e atualiza o cadastro/histórico do cliente
+  if (newStatus === 'CONCLUIDO' && updatedApt?.tenant_id) {
+    try {
+      let targetClientId: string | null = updatedApt.client_id || null;
+
+      if (!targetClientId && updatedApt.client_name?.trim()) {
+        const cleanPhone = (updatedApt.client_phone || '').trim();
+        const phoneDigits = cleanPhone.replace(/\D/g, '');
+
+        if (phoneDigits.length >= 8) {
+          const { data: foundByPhone } = await supabase
+            .from('clients')
+            .select('id')
+            .eq('tenant_id', updatedApt.tenant_id)
+            .or(`phone.eq.${cleanPhone},phone.ilike.%${phoneDigits.slice(-8)}%`)
+            .limit(1)
+            .maybeSingle();
+          if (foundByPhone?.id) targetClientId = foundByPhone.id;
+        }
+
+        if (!targetClientId) {
+          const { data: foundByName } = await supabase
+            .from('clients')
+            .select('id')
+            .eq('tenant_id', updatedApt.tenant_id)
+            .ilike('name', updatedApt.client_name.trim())
+            .limit(1)
+            .maybeSingle();
+          if (foundByName?.id) targetClientId = foundByName.id;
+        }
+
+        if (!targetClientId) {
+          const { data: createdClient } = await supabase
+            .from('clients')
+            .insert({
+              tenant_id: updatedApt.tenant_id,
+              name: updatedApt.client_name.trim(),
+              phone: cleanPhone,
+              notes: updatedApt.service_name || null,
+              status: 'Ativo',
+            })
+            .select('id')
+            .maybeSingle();
+          if (createdClient?.id) targetClientId = createdClient.id;
+        }
+
+        if (targetClientId) {
+          await supabase
+            .from('appointments')
+            .update({ client_id: targetClientId })
+            .eq('id', id);
+        }
+      }
+
+      if (targetClientId) {
+        await supabase
+          .from('clients')
+          .update({
+            status: 'Ativo',
+            updated_at: nowIso,
+          })
+          .eq('id', targetClientId);
+      }
+    } catch (syncErr) {
+      console.warn('Aviso ao sincronizar histórico do cliente após conclusão:', syncErr);
+    }
   }
 }
 
