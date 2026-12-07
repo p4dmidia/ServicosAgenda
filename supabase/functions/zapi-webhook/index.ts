@@ -1,4 +1,4 @@
-import { createClient } from '@supabase/supabase-js';
+import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 
 interface ChatbotButton {
   id: string;
@@ -30,8 +30,24 @@ interface ChatSession {
   isHumanHandoff?: boolean;
 }
 
+const corsHeaders: Record<string, string> = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+  'Access-Control-Allow-Headers': 'Content-Type, Authorization, Client-Token, apikey, x-client-info',
+};
+
 const sessionsMap = new Map<string, ChatSession>();
 const SESSION_TTL_MS = 45 * 60 * 1000;
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: {
+      ...corsHeaders,
+      'Content-Type': 'application/json',
+    },
+  });
+}
 
 function normalizeText(text: string): string {
   return (text || '')
@@ -45,7 +61,7 @@ function formatNodeForWhatsApp(
   node: ChatbotNode,
   tenantInfo: { name: string; slug: string; address: string; businessHours: string; hostOrigin: string }
 ): string {
-  const bookingLink = `${tenantInfo.hostOrigin}/agendar/${tenantInfo.slug || 'empresa'}`;
+  const bookingLink = `${tenantInfo.hostOrigin.replace(/\/$/, '')}/agendar/${tenantInfo.slug || 'empresa'}`;
   let content = (node.content || '')
     .replace(/\{empresa\}/gi, tenantInfo.name)
     .replace(/\{link_agendamento\}/gi, bookingLink)
@@ -231,39 +247,53 @@ function processMessage(
   return { shouldReply: true, replyText: `${fallback}${menuText}`.trim() };
 }
 
-export default async function handler(req: any, res: any) {
-  res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, Client-Token');
-
-  if (req.method === 'OPTIONS') {
-    return res.status(200).end();
+function extractTenantIdentifier(url: URL): string | null {
+  const fromQuery = url.searchParams.get('slug') || url.searchParams.get('tenantId');
+  if (fromQuery && fromQuery.trim()) {
+    return fromQuery.trim();
   }
 
-  const slugParam = Array.isArray(req.query?.slug) ? req.query.slug[0] : req.query?.slug;
+  // Supports /functions/v1/zapi-webhook/<slug-or-id> or /zapi-webhook/<slug-or-id>
+  const segments = url.pathname.split('/').filter(Boolean);
+  const fnIndex = segments.lastIndexOf('zapi-webhook');
+  if (fnIndex >= 0 && segments[fnIndex + 1]) {
+    return decodeURIComponent(segments[fnIndex + 1]);
+  }
+
+  return null;
+}
+
+Deno.serve(async (req: Request) => {
+  if (req.method === 'OPTIONS') {
+    return new Response(null, { status: 204, headers: corsHeaders });
+  }
+
+  const url = new URL(req.url);
+  const slugParam = extractTenantIdentifier(url);
 
   if (req.method === 'GET') {
-    return res.status(200).json({
+    return jsonResponse({
       status: 'online',
-      service: 'Serviços Agenda - Z-API WhatsApp Chatbot Webhook',
-      tenant: slugParam || null,
+      service: 'Serviços Agenda - Z-API WhatsApp Chatbot Webhook (Supabase Edge Function)',
+      tenant: slugParam,
       timestamp: new Date().toISOString(),
     });
   }
 
   if (req.method !== 'POST') {
-    return res.status(405).json({ error: 'Method not allowed' });
+    return jsonResponse({ error: 'Method not allowed' }, 405);
   }
 
   try {
-    const payload = typeof req.body === 'string' ? JSON.parse(req.body || '{}') : req.body || {};
+    const rawBody = await req.text();
+    const payload = rawBody ? JSON.parse(rawBody) : {};
 
     if (payload.fromMe === true || payload.fromMe === 'true') {
-      return res.status(200).json({ success: true, action: 'ignored', reason: 'fromMe' });
+      return jsonResponse({ success: true, action: 'ignored', reason: 'fromMe' });
     }
 
     if (payload.isGroup === true || payload.isGroup === 'true') {
-      return res.status(200).json({ success: true, action: 'ignored', reason: 'isGroup' });
+      return jsonResponse({ success: true, action: 'ignored', reason: 'isGroup' });
     }
 
     const rawPhone: string =
@@ -288,37 +318,41 @@ export default async function handler(req: any, res: any) {
     ).trim();
 
     if (!rawPhone || !textMessage) {
-      return res.status(200).json({ success: true, action: 'ignored', reason: 'empty_payload' });
+      return jsonResponse({ success: true, action: 'ignored', reason: 'empty_payload' });
     }
 
-    const supabaseUrl = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
-    const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+    const supabaseUrl = Deno.env.get('SUPABASE_URL');
+    const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
 
     if (!supabaseUrl || !serviceRoleKey) {
-      return res.status(500).json({
-        success: false,
-        error: 'Variáveis SUPABASE_URL e SUPABASE_SERVICE_ROLE_KEY não configuradas na Vercel.',
-      });
+      return jsonResponse(
+        {
+          success: false,
+          error: 'Variáveis SUPABASE_URL e SUPABASE_SERVICE_ROLE_KEY não disponíveis na Edge Function.',
+        },
+        500
+      );
+    }
+
+    if (!slugParam) {
+      return jsonResponse(
+        { success: false, error: 'Slug ou ID da empresa não informado na URL do webhook.' },
+        400
+      );
     }
 
     const supabase = createClient(supabaseUrl, serviceRoleKey, {
       auth: { persistSession: false, autoRefreshToken: false },
     });
 
-    const isUuid =
-      typeof slugParam === 'string' &&
-      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(slugParam);
+    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(slugParam);
 
     let tenantQuery = supabase.from('tenants').select('id, name, slug, address, settings, status');
-    if (slugParam) {
-      tenantQuery = isUuid ? tenantQuery.eq('id', slugParam) : tenantQuery.eq('slug', slugParam);
-    } else {
-      return res.status(400).json({ success: false, error: 'Slug ou ID da empresa não informado na URL.' });
-    }
+    tenantQuery = isUuid ? tenantQuery.eq('id', slugParam) : tenantQuery.eq('slug', slugParam);
 
     const { data: tenant, error: tenantErr } = await tenantQuery.maybeSingle();
     if (tenantErr || !tenant || tenant.status !== 'ativo') {
-      return res.status(404).json({ success: false, error: 'Empresa não encontrada ou inativa.' });
+      return jsonResponse({ success: false, error: 'Empresa não encontrada ou inativa.' }, 404);
     }
 
     const settings = (tenant.settings || {}) as Record<string, any>;
@@ -327,14 +361,13 @@ export default async function handler(req: any, res: any) {
     const zapiClientToken = String(settings.zapiClientToken || '').trim();
 
     if (!zapiInstanceId || !zapiToken) {
-      return res.status(200).json({
+      return jsonResponse({
         success: false,
         action: 'ignored',
         error: 'Instância Z-API (Instance ID / Token) não configurada para esta empresa.',
       });
     }
 
-    // Load chatbot flow from chatbot_flows table first, fallback to tenants.settings.chatbotFlow
     const { data: dbFlow } = await supabase
       .from('chatbot_flows')
       .select('enabled, bot_name, fallback_message, human_handoff_phone, nodes')
@@ -356,9 +389,11 @@ export default async function handler(req: any, res: any) {
       flowConfig = buildDefaultFlow(tenant.name);
     }
 
-    const proto = req.headers['x-forwarded-proto'] || 'https';
-    const host = req.headers['x-forwarded-host'] || req.headers.host || 'servicosagenda.vercel.app';
-    const hostOrigin = `${proto}://${host}`;
+    const hostOrigin =
+      Deno.env.get('PUBLIC_APP_URL') ||
+      (typeof settings.publicAppUrl === 'string' && settings.publicAppUrl.trim()) ||
+      'https://servicosagenda.com.br';
+
     const hours = settings.businessHours
       ? `${settings.businessHours.open || '08:00'} às ${settings.businessHours.close || '19:00'}`
       : 'Segunda a Sábado das 08h às 19h';
@@ -373,7 +408,7 @@ export default async function handler(req: any, res: any) {
     });
 
     if (!result.shouldReply || !result.replyText) {
-      return res.status(200).json({ success: true, action: 'ignored' });
+      return jsonResponse({ success: true, action: 'ignored' });
     }
 
     const headers: Record<string, string> = { 'Content-Type': 'application/json' };
@@ -401,7 +436,6 @@ export default async function handler(req: any, res: any) {
     const zapiData = await zapiRes.json().catch(() => ({}));
     const sentOk = zapiRes.ok && Boolean(zapiData?.zapiMessageId || zapiData?.id || zapiData?.value);
 
-    // Record real dispatch in public.whatsapp_logs
     await supabase.from('whatsapp_logs').insert({
       tenant_id: tenant.id,
       client_name: payload.senderName || payload.chatName || 'Cliente WhatsApp',
@@ -413,16 +447,19 @@ export default async function handler(req: any, res: any) {
       error_message: sentOk ? null : zapiData?.error || zapiData?.message || `HTTP ${zapiRes.status}`,
     });
 
-    return res.status(200).json({
+    return jsonResponse({
       success: sentOk,
       action: 'replied',
       messageId: zapiData?.zapiMessageId || zapiData?.id || null,
     });
   } catch (err: any) {
-    console.error('[Vercel Z-API Webhook Error]', err);
-    return res.status(500).json({
-      success: false,
-      error: err?.message || 'Erro interno ao processar webhook Z-API.',
-    });
+    console.error('[Supabase Edge Function Z-API Webhook Error]', err);
+    return jsonResponse(
+      {
+        success: false,
+        error: err?.message || 'Erro interno ao processar webhook Z-API.',
+      },
+      500
+    );
   }
-}
+});

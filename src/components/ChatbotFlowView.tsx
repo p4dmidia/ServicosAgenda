@@ -1,6 +1,9 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { useTenant } from '../context/TenantContext';
-import { updateZapiWebhookReceived } from '../services/zapiService';
+import {
+  updateZapiWebhookReceived,
+  getZapiWebhookEdgeFunctionUrl,
+} from '../services/zapiService';
 import {
   fetchChatbotFlowFromSupabase,
   upsertChatbotFlowInSupabase,
@@ -150,8 +153,10 @@ export const ChatbotFlowView: React.FC<ChatbotFlowViewProps> = ({
     if (!activeTenant) return;
     setIsSyncingWebhook(true);
     try {
-      const baseOrigin = (customHost.trim() || window.location.origin).replace(/\/$/, '');
-      const finalUrl = `${baseOrigin}/api/webhook/zapi/${activeTenant.slug || activeTenant.id}`;
+      const finalUrl = getZapiWebhookEdgeFunctionUrl(
+        activeTenant.slug || activeTenant.id,
+        customHost.trim() || undefined
+      );
 
       const res = await updateZapiWebhookReceived({
         webhookUrl: finalUrl,
@@ -1595,13 +1600,19 @@ export const ChatbotFlowView: React.FC<ChatbotFlowViewProps> = ({
                   <input
                     type="text"
                     readOnly
-                    value={`${(customHost.trim() || window.location.origin).replace(/\/$/, '')}/api/webhook/zapi/${activeTenant.slug || activeTenant.id}`}
+                    value={getZapiWebhookEdgeFunctionUrl(
+                      activeTenant.slug || activeTenant.id,
+                      customHost.trim() || undefined
+                    )}
                     className="flex-1 px-3.5 py-2.5 rounded-xl bg-white border border-slate-300 text-xs font-mono text-slate-700 select-all"
                   />
                   <button
                     type="button"
                     onClick={() => {
-                      const url = `${(customHost.trim() || window.location.origin).replace(/\/$/, '')}/api/webhook/zapi/${activeTenant.slug || activeTenant.id}`;
+                      const url = getZapiWebhookEdgeFunctionUrl(
+                        activeTenant.slug || activeTenant.id,
+                        customHost.trim() || undefined
+                      );
                       navigator.clipboard.writeText(url);
                       onTriggerToast('URL do Webhook copiada para a área de transferência!');
                     }}
@@ -1613,7 +1624,7 @@ export const ChatbotFlowView: React.FC<ChatbotFlowViewProps> = ({
                 </div>
 
                 <p className="text-[11px] text-slate-500">
-                  Esta é a rota de produção do sistema que recebe as mensagens do cliente, processa o fluxo do Chatbot e responde via Z-API.
+                  Esta é a Supabase Edge Function de produção que recebe as mensagens do cliente via HTTPS, processa o fluxo do Chatbot e responde via Z-API.
                 </p>
               </div>
 

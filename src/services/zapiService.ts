@@ -327,30 +327,45 @@ export async function disconnectZapi(config?: Partial<ZapiConfig>): Promise<{
 }
 
 /**
+ * Monta a URL pública da Supabase Edge Function `zapi-webhook` para a empresa.
+ * Não contém nenhuma chave no código — lê apenas VITE_SUPABASE_URL do ambiente.
+ */
+export function getZapiWebhookEdgeFunctionUrl(
+  slugOrTenantId: string,
+  customBaseUrl?: string
+): string {
+  const envSupabaseUrl =
+    ((import.meta as any).env?.VITE_SUPABASE_URL as string | undefined)?.trim() || '';
+  const baseUrl = (customBaseUrl?.trim() || envSupabaseUrl).replace(/\/$/, '');
+
+  if (!baseUrl) {
+    return `/functions/v1/zapi-webhook/${encodeURIComponent(slugOrTenantId)}`;
+  }
+
+  return `${baseUrl}/functions/v1/zapi-webhook/${encodeURIComponent(slugOrTenantId)}`;
+}
+
+/**
  * Configura automaticamente o webhook exclusivo do tenant em segundo plano
+ * apontando para a Supabase Edge Function `zapi-webhook`
  */
 export async function autoConfigureTenantWebhook(params: {
   tenantId: string;
   config?: Partial<ZapiConfig>;
   webhookBaseUrl?: string;
 }): Promise<{ success: boolean; webhookUrl?: string; error?: string }> {
-  let baseUrl = params.webhookBaseUrl;
-  if (!baseUrl) {
-    if (typeof window !== 'undefined') {
-      const isLocalhost = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
-      if (isLocalhost) {
-        baseUrl =
-          (import.meta as any).env?.VITE_PUBLIC_URL ||
-          'https://ian-consists-configuring-recommends.trycloudflare.com';
-      } else {
-        baseUrl = window.location.origin;
-      }
-    } else {
-      baseUrl = 'https://servicosagenda.com';
-    }
-  }
+  const targetWebhook = getZapiWebhookEdgeFunctionUrl(
+    params.tenantId,
+    params.webhookBaseUrl
+  );
 
-  const targetWebhook = `${baseUrl}/api/webhook/zapi?tenantId=${params.tenantId}`;
+  if (!targetWebhook.startsWith('http')) {
+    return {
+      success: false,
+      webhookUrl: targetWebhook,
+      error: 'VITE_SUPABASE_URL não configurada no ambiente para montar a URL da Edge Function.',
+    };
+  }
 
   const res = await updateZapiWebhookReceived({
     webhookUrl: targetWebhook,
