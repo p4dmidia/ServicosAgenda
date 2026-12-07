@@ -155,6 +155,7 @@ export const ChatbotFlowView: React.FC<ChatbotFlowViewProps> = ({
     try {
       const finalUrl = getZapiWebhookEdgeFunctionUrl(
         activeTenant.slug || activeTenant.id,
+        activeTenant.webhookToken,
         customHost.trim() || undefined
       );
 
@@ -1602,6 +1603,7 @@ export const ChatbotFlowView: React.FC<ChatbotFlowViewProps> = ({
                     readOnly
                     value={getZapiWebhookEdgeFunctionUrl(
                       activeTenant.slug || activeTenant.id,
+                      activeTenant.webhookToken,
                       customHost.trim() || undefined
                     )}
                     className="flex-1 px-3.5 py-2.5 rounded-xl bg-white border border-slate-300 text-xs font-mono text-slate-700 select-all"
@@ -1611,6 +1613,7 @@ export const ChatbotFlowView: React.FC<ChatbotFlowViewProps> = ({
                     onClick={() => {
                       const url = getZapiWebhookEdgeFunctionUrl(
                         activeTenant.slug || activeTenant.id,
+                        activeTenant.webhookToken,
                         customHost.trim() || undefined
                       );
                       navigator.clipboard.writeText(url);

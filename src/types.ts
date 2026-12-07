@@ -116,6 +116,7 @@ export interface Tenant {
   ownerPhone: string;
   address: string;
   logo?: string;
+  webhookToken?: string;
   createdAt: string;
   activeProfessionalsCount: number;
   activeAppointmentsCount: number;

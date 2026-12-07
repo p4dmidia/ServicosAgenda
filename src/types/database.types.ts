@@ -41,6 +41,7 @@ export interface Database {
           owner_phone: string | null;
           address: string | null;
           logo_url: string | null;
+          webhook_token: string | null;
           settings: Json;
           subscription_status: string | null;
           trial_ends_at: string | null;
@@ -64,6 +65,7 @@ export interface Database {
           owner_phone?: string | null;
           address?: string | null;
           logo_url?: string | null;
+          webhook_token?: string | null;
           settings?: Json;
           subscription_status?: string | null;
           trial_ends_at?: string | null;
@@ -87,6 +89,7 @@ export interface Database {
           owner_phone?: string | null;
           address?: string | null;
           logo_url?: string | null;
+          webhook_token?: string | null;
           settings?: Json;
           subscription_status?: string | null;
           trial_ends_at?: string | null;

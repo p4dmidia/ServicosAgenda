@@ -367,6 +367,8 @@ export const WhatsAppView: React.FC<WhatsAppViewProps> = ({
               if (activeTenant?.id) {
                 autoConfigureTenantWebhook({
                   tenantId: activeTenant.id,
+                  tenantSlug: activeTenant.slug,
+                  webhookToken: activeTenant.webhookToken,
                   config: {
                     instanceId: zapiInstanceId,
                     token: zapiToken,

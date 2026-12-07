@@ -19,6 +19,7 @@ export function mapDbTenantToAppTenant(row: any): Tenant {
     ownerPhone: row.owner_phone || settings.whatsapp || settings.owner_phone || settings.ownerPhone || '',
     address: row.address || settings.address || '',
     logo: row.logo_url || settings.logo_url || settings.logo || undefined,
+    webhookToken: row.webhook_token || undefined,
     createdAt: row.created_at ? new Date(row.created_at).toLocaleDateString('pt-BR') : new Date().toLocaleDateString('pt-BR'),
     activeProfessionalsCount: 0,
     activeAppointmentsCount: 0,

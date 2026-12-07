@@ -327,35 +327,43 @@ export async function disconnectZapi(config?: Partial<ZapiConfig>): Promise<{
 }
 
 /**
- * Monta a URL pública da Supabase Edge Function `zapi-webhook` para a empresa.
+ * Monta a URL pública da Supabase Edge Function `zapi-webhook` para a empresa,
+ * incluindo o token secreto por empresa (?token=...) exigido pela Edge Function.
  * Não contém nenhuma chave no código — lê apenas VITE_SUPABASE_URL do ambiente.
  */
 export function getZapiWebhookEdgeFunctionUrl(
   slugOrTenantId: string,
+  webhookToken?: string,
   customBaseUrl?: string
 ): string {
   const envSupabaseUrl =
     ((import.meta as any).env?.VITE_SUPABASE_URL as string | undefined)?.trim() || '';
   const baseUrl = (customBaseUrl?.trim() || envSupabaseUrl).replace(/\/$/, '');
+  const tokenQuery = webhookToken?.trim()
+    ? `?token=${encodeURIComponent(webhookToken.trim())}`
+    : '';
 
   if (!baseUrl) {
-    return `/functions/v1/zapi-webhook/${encodeURIComponent(slugOrTenantId)}`;
+    return `/functions/v1/zapi-webhook/${encodeURIComponent(slugOrTenantId)}${tokenQuery}`;
   }
 
-  return `${baseUrl}/functions/v1/zapi-webhook/${encodeURIComponent(slugOrTenantId)}`;
+  return `${baseUrl}/functions/v1/zapi-webhook/${encodeURIComponent(slugOrTenantId)}${tokenQuery}`;
 }
 
 /**
  * Configura automaticamente o webhook exclusivo do tenant em segundo plano
- * apontando para a Supabase Edge Function `zapi-webhook`
+ * apontando para a Supabase Edge Function `zapi-webhook` com token de proteção
  */
 export async function autoConfigureTenantWebhook(params: {
   tenantId: string;
+  tenantSlug?: string;
+  webhookToken?: string;
   config?: Partial<ZapiConfig>;
   webhookBaseUrl?: string;
 }): Promise<{ success: boolean; webhookUrl?: string; error?: string }> {
   const targetWebhook = getZapiWebhookEdgeFunctionUrl(
-    params.tenantId,
+    params.tenantSlug || params.tenantId,
+    params.webhookToken,
     params.webhookBaseUrl
   );
 

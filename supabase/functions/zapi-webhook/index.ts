@@ -33,8 +33,17 @@ interface ChatSession {
 const corsHeaders: Record<string, string> = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type, Authorization, Client-Token, apikey, x-client-info',
+  'Access-Control-Allow-Headers': 'Content-Type, Authorization, Client-Token, apikey, x-client-info, x-webhook-token',
 };
+
+function timingSafeEqual(a: string, b: string): boolean {
+  if (!a || !b || a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) {
+    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
+  return diff === 0;
+}
 
 const sessionsMap = new Map<string, ChatSession>();
 const SESSION_TTL_MS = 45 * 60 * 1000;
@@ -270,21 +279,78 @@ Deno.serve(async (req: Request) => {
 
   const url = new URL(req.url);
   const slugParam = extractTenantIdentifier(url);
+  const providedToken = (
+    url.searchParams.get('token') ||
+    req.headers.get('x-webhook-token') ||
+    ''
+  ).trim();
 
-  if (req.method === 'GET') {
-    return jsonResponse({
-      status: 'online',
-      service: 'Serviços Agenda - Z-API WhatsApp Chatbot Webhook (Supabase Edge Function)',
-      tenant: slugParam,
-      timestamp: new Date().toISOString(),
-    });
-  }
-
-  if (req.method !== 'POST') {
+  if (req.method !== 'GET' && req.method !== 'POST') {
     return jsonResponse({ error: 'Method not allowed' }, 405);
   }
 
+  const supabaseUrl = Deno.env.get('SUPABASE_URL');
+  const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
+
+  if (!supabaseUrl || !serviceRoleKey) {
+    return jsonResponse(
+      {
+        success: false,
+        error: 'Variáveis SUPABASE_URL e SUPABASE_SERVICE_ROLE_KEY não disponíveis na Edge Function.',
+      },
+      500
+    );
+  }
+
+  if (!slugParam) {
+    return jsonResponse(
+      { success: false, error: 'Slug ou ID da empresa não informado na URL do webhook.' },
+      400
+    );
+  }
+
+  if (!providedToken) {
+    return jsonResponse(
+      { success: false, error: 'Token de autenticação do webhook ausente.' },
+      401
+    );
+  }
+
   try {
+    const supabase = createClient(supabaseUrl, serviceRoleKey, {
+      auth: { persistSession: false, autoRefreshToken: false },
+    });
+
+    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(slugParam);
+
+    let tenantQuery = supabase
+      .from('tenants')
+      .select('id, name, slug, address, settings, status, webhook_token');
+    tenantQuery = isUuid ? tenantQuery.eq('id', slugParam) : tenantQuery.eq('slug', slugParam);
+
+    const { data: tenant, error: tenantErr } = await tenantQuery.maybeSingle();
+    if (tenantErr || !tenant || tenant.status !== 'ativo') {
+      return jsonResponse({ success: false, error: 'Empresa não encontrada ou inativa.' }, 404);
+    }
+
+    const expectedToken = String(tenant.webhook_token || '').trim();
+    if (!expectedToken || !timingSafeEqual(providedToken, expectedToken)) {
+      return jsonResponse(
+        { success: false, error: 'Token de autenticação do webhook inválido.' },
+        401
+      );
+    }
+
+    if (req.method === 'GET') {
+      return jsonResponse({
+        status: 'online',
+        service: 'Serviços Agenda - Z-API WhatsApp Chatbot Webhook (Supabase Edge Function)',
+        tenant: tenant.slug,
+        authenticated: true,
+        timestamp: new Date().toISOString(),
+      });
+    }
+
     const rawBody = await req.text();
     const payload = rawBody ? JSON.parse(rawBody) : {};
 
@@ -319,40 +385,6 @@ Deno.serve(async (req: Request) => {
 
     if (!rawPhone || !textMessage) {
       return jsonResponse({ success: true, action: 'ignored', reason: 'empty_payload' });
-    }
-
-    const supabaseUrl = Deno.env.get('SUPABASE_URL');
-    const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
-
-    if (!supabaseUrl || !serviceRoleKey) {
-      return jsonResponse(
-        {
-          success: false,
-          error: 'Variáveis SUPABASE_URL e SUPABASE_SERVICE_ROLE_KEY não disponíveis na Edge Function.',
-        },
-        500
-      );
-    }
-
-    if (!slugParam) {
-      return jsonResponse(
-        { success: false, error: 'Slug ou ID da empresa não informado na URL do webhook.' },
-        400
-      );
-    }
-
-    const supabase = createClient(supabaseUrl, serviceRoleKey, {
-      auth: { persistSession: false, autoRefreshToken: false },
-    });
-
-    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(slugParam);
-
-    let tenantQuery = supabase.from('tenants').select('id, name, slug, address, settings, status');
-    tenantQuery = isUuid ? tenantQuery.eq('id', slugParam) : tenantQuery.eq('slug', slugParam);
-
-    const { data: tenant, error: tenantErr } = await tenantQuery.maybeSingle();
-    if (tenantErr || !tenant || tenant.status !== 'ativo') {
-      return jsonResponse({ success: false, error: 'Empresa não encontrada ou inativa.' }, 404);
     }
 
     const settings = (tenant.settings || {}) as Record<string, any>;
