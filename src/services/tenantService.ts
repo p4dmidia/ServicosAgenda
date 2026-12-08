@@ -6,6 +6,12 @@ export function mapDbTenantToAppTenant(row: any): Tenant {
   const settings = row.settings || {};
   const isBarber = (row.segment === 'barbearia') || (row.name?.toLowerCase().includes('barber')) || (settings.segment === 'barbearia');
   
+  const computedTrialEndsAt =
+    row.trial_ends_at ||
+    (row.created_at
+      ? new Date(new Date(row.created_at).getTime() + 7 * 24 * 60 * 60 * 1000).toISOString()
+      : undefined);
+
   return {
     id: row.id,
     name: row.name || settings.companyName || 'Empresa Sem Nome',
@@ -13,6 +19,10 @@ export function mapDbTenantToAppTenant(row: any): Tenant {
     type: (row.segment || settings.segment || (isBarber ? 'barbearia' : 'clinica')) as Tenant['type'],
     status: (row.status || 'ativo') as Tenant['status'],
     plan: (row.plan || 'Bronze') as Tenant['plan'],
+    subscriptionStatus: (row.subscription_status || undefined) as Tenant['subscriptionStatus'],
+    trialEndsAt: computedTrialEndsAt,
+    subscriptionExpiresAt: row.subscription_expires_at || undefined,
+    currentPlan: (row.current_plan || undefined) as Tenant['currentPlan'],
     monthlyFee: Number(row.monthly_fee) || 0,
     ownerName: row.owner_name || settings.owner_name || settings.ownerName || '',
     ownerEmail: row.owner_email || settings.owner_email || settings.ownerEmail || '',

@@ -93,7 +93,7 @@ export const RegisterView: React.FC<RegisterViewProps> = ({ onBackToLogin }) => 
           Cadastre seu Estabelecimento
         </h2>
         <p className="text-xs text-slate-500 mt-1">
-          14 dias grátis para testar a plataforma personalizada com a sua marca
+          7 dias grátis para testar a plataforma personalizada com a sua marca
         </p>
       </div>
 

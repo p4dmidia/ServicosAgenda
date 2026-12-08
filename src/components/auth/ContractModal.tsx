@@ -354,7 +354,7 @@ export const ContractModal: React.FC<ContractModalProps> = ({
               CLÁUSULA 7ª – DO PAGAMENTO E DA MENSALIDADE
             </h3>
             <p className="text-justify">
-              <strong>7.1.</strong> Pela utilização da plataforma, a CONTRATANTE pagará os valores referentes ao plano escolhido no momento da contratação (Plano Starter, Pro ou Enterprise), com período de teste gratuito de 14 dias sem cobrança inicial.
+              <strong>7.1.</strong> Pela utilização da plataforma, a CONTRATANTE pagará os valores referentes ao plano escolhido no momento da contratação (Plano Starter, Pro ou Enterprise), com período de teste gratuito de 7 dias sem cobrança inicial.
             </p>
             <p className="text-justify">
               <strong>7.2.</strong> O atraso no pagamento poderá gerar multa de 2% sobre o valor vencido, acrescida de juros de mora de 1% ao mês, calculados proporcionalmente, respeitada a legislação aplicável.

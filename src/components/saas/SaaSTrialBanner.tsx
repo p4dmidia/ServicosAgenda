@@ -9,14 +9,14 @@ export const SaaSTrialBanner: React.FC<SaaSTrialBannerProps> = ({ onOpenUpgradeM
   const { activeTenant } = useTenant();
   const [dismissed, setDismissed] = useState(false);
 
-  // Calcula dias restantes de trial
+  // Calcula dias restantes de trial com base na data real trialEndsAt do banco
   const trialEndsAt = activeTenant?.trialEndsAt ? new Date(activeTenant.trialEndsAt) : null;
   const now = new Date();
-  
+
   let daysRemaining = 7;
   let isTrialExpired = false;
 
-  if (trialEndsAt) {
+  if (trialEndsAt && !Number.isNaN(trialEndsAt.getTime())) {
     const diffMs = trialEndsAt.getTime() - now.getTime();
     daysRemaining = Math.max(0, Math.ceil(diffMs / (1000 * 60 * 60 * 24)));
     isTrialExpired = diffMs <= 0;

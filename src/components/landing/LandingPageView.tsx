@@ -53,7 +53,7 @@ export const LandingPageView: React.FC = () => {
         'Disparo de Campanhas no WhatsApp',
         'Controle de Estoque e Insumos',
       ],
-      cta: 'Experimentar 14 Dias Grátis',
+      cta: 'Experimentar 7 Dias Grátis',
       popular: true,
     },
     {
@@ -87,7 +87,7 @@ export const LandingPageView: React.FC = () => {
       answer: 'Não. O cliente pode acessar seu link diretamente pelo navegador do celular, tablet ou computador, sem necessidade de baixar nada.',
     },
     {
-      question: 'Como funcionam os 14 dias grátis?',
+      question: 'Como funcionam os 7 dias grátis?',
       answer: 'Você cria sua conta e pode conhecer a plataforma durante o período de teste. Depois, escolhe o plano mais adequado para continuar utilizando o sistema.',
     },
     {
@@ -146,7 +146,7 @@ export const LandingPageView: React.FC = () => {
               onClick={() => navigate('/login?mode=register')}
               className="px-5 py-2.5 rounded-xl bg-white hover:bg-[#EDE9FE] text-[#4C1D95] text-xs sm:text-sm font-bold shadow-lg shadow-black/30 transition-all active:scale-95 cursor-pointer flex items-center gap-2"
             >
-              <span>Testar 14 Dias Grátis</span>
+              <span>Testar 7 Dias Grátis</span>
               <span className="material-symbols-outlined text-[1.125rem]">arrow_forward</span>
             </button>
           </div>
@@ -193,7 +193,7 @@ export const LandingPageView: React.FC = () => {
               onClick={() => navigate('/login?mode=register')}
               className="w-full sm:w-auto px-7 py-3.5 rounded-xl bg-white hover:bg-[#EDE9FE] text-[#4C1D95] font-bold text-xs sm:text-sm shadow-xl shadow-black/40 transition-all active:scale-95 flex items-center justify-center gap-2 cursor-pointer"
             >
-              <span>🚀 Testar Grátis por 14 Dias</span>
+              <span>🚀 Testar Grátis por 7 Dias</span>
             </button>
 
             <a
@@ -874,7 +874,7 @@ export const LandingPageView: React.FC = () => {
               Escolha o plano ideal para o momento do seu negócio.
             </h2>
             <p className="text-sm sm:text-base text-slate-600">
-              Experimente o Serviços Agenda por <strong className="text-[#4C1D95]">14 dias grátis</strong> e conheça a plataforma antes de contratar.
+              Experimente o Serviços Agenda por <strong className="text-[#4C1D95]">7 dias grátis</strong> e conheça a plataforma antes de contratar.
             </p>
 
             {/* Toggle Mensal / Anual */}
@@ -1064,7 +1064,7 @@ export const LandingPageView: React.FC = () => {
           </div>
 
           <p className="text-xs text-purple-300 font-medium">
-            14 dias para testar &bull; Sem fidelidade &bull; Sem cartão de crédito
+            7 dias para testar &bull; Sem fidelidade &bull; Sem cartão de crédito
           </p>
 
           <div className="pt-6 border-t border-white/15">
