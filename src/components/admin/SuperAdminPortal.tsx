@@ -18,8 +18,15 @@ import {
   createAuditLogInSupabase,
 } from '../../services/saasBillingService';
 import { TeamUsersManager } from '../TeamUsersManager';
+import {
+  AdminSupportTicket,
+  fetchAllSupportTicketsForAdmin,
+  updateSupportTicketStatusForAdmin,
+  updateTenantBillingInSupabase,
+  deleteTenantInSupabase,
+} from '../../services/superAdminService';
 
-type AdminTab = 'empresas' | 'usuarios' | 'faturamento' | 'auditoria';
+type AdminTab = 'empresas' | 'usuarios' | 'chamados' | 'faturamento' | 'auditoria';
 
 export const SuperAdminPortal: React.FC = () => {
   const { user, signOut } = useAuth();
@@ -30,13 +37,32 @@ export const SuperAdminPortal: React.FC = () => {
   const [tenants, setTenants] = useState<Tenant[]>([]);
   const [invoices, setInvoices] = useState<SaasInvoiceItem[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLogItem[]>([]);
+  const [supportTickets, setSupportTickets] = useState<AdminSupportTicket[]>([]);
+  const [ticketStatusFilter, setTicketStatusFilter] = useState<'todos' | 'Aberto' | 'Em Atendimento' | 'Resolvido'>('todos');
   const [isLoading, setIsLoading] = useState(true);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
-  // Filters
+  // Filters & Pagination (Empresas)
   const [tenantSearch, setTenantSearch] = useState('');
   const [tenantStatusFilter, setTenantStatusFilter] = useState<'todos' | 'ativo' | 'suspenso'>('todos');
+  const [tenantPage, setTenantPage] = useState(1);
+  const [tenantsPerPage, setTenantsPerPage] = useState(10);
   const [invoiceStatusFilter, setInvoiceStatusFilter] = useState<'todos' | 'pending' | 'paid' | 'canceled'>('todos');
+
+  // Plan / Trial Edit Modal
+  const [billingTenant, setBillingTenant] = useState<Tenant | null>(null);
+  const [billingForm, setBillingForm] = useState({
+    plan: 'Pro',
+    currentPlan: 'pro' as 'starter' | 'pro' | 'enterprise',
+    monthlyFee: 197,
+    subscriptionStatus: 'trial' as 'trial' | 'active' | 'past_due' | 'canceled' | 'suspended',
+    trialEndsAt: '',
+  });
+  const [isSavingBilling, setIsSavingBilling] = useState(false);
+
+  // Delete Tenant Styled Confirmation Modal
+  const [deletingTenant, setDeletingTenant] = useState<Tenant | null>(null);
+  const [isDeletingTenant, setIsDeletingTenant] = useState(false);
 
   // New Tenant Modal
   const [isNewTenantOpen, setIsNewTenantOpen] = useState(false);
@@ -65,14 +91,16 @@ export const SuperAdminPortal: React.FC = () => {
   const loadAllAdminData = useCallback(async () => {
     setIsLoading(true);
     try {
-      const [remoteTenants, remoteInvoices, remoteLogs] = await Promise.all([
+      const [remoteTenants, remoteInvoices, remoteLogs, remoteTickets] = await Promise.all([
         fetchTenantsFromSupabase(),
         fetchSaasInvoicesFromSupabase(),
         fetchAuditLogsFromSupabase(100),
+        fetchAllSupportTicketsForAdmin(),
       ]);
       setTenants(remoteTenants);
       setInvoices(remoteInvoices);
       setAuditLogs(remoteLogs);
+      setSupportTickets(remoteTickets);
     } catch (err: any) {
       console.error('Erro ao carregar dados do Super Admin:', err);
       showFeedback('error', err?.message || 'Erro ao carregar dados globais do banco de dados.');
@@ -115,6 +143,119 @@ export const SuperAdminPortal: React.FC = () => {
     const matchesStatus = tenantStatusFilter === 'todos' || t.status === tenantStatusFilter;
     return matchesQ && matchesStatus;
   });
+
+  const totalTenantPages = Math.max(1, Math.ceil(filteredTenants.length / tenantsPerPage));
+  const safeTenantPage = Math.min(tenantPage, totalTenantPages);
+  const paginatedTenants = filteredTenants.slice(
+    (safeTenantPage - 1) * tenantsPerPage,
+    safeTenantPage * tenantsPerPage
+  );
+
+  useEffect(() => {
+    setTenantPage(1);
+  }, [tenantSearch, tenantStatusFilter, tenantsPerPage]);
+
+  const openTicketsCount = supportTickets.filter((t) => t.status === 'Aberto').length;
+  const filteredSupportTickets = supportTickets.filter((t) =>
+    ticketStatusFilter === 'todos' ? true : t.status === ticketStatusFilter
+  );
+
+  const handleOpenBillingModal = (tenant: Tenant) => {
+    setBillingTenant(tenant);
+    setBillingForm({
+      plan: tenant.plan || 'Pro',
+      currentPlan: tenant.currentPlan || 'pro',
+      monthlyFee: Number(tenant.monthlyFee) || 0,
+      subscriptionStatus: tenant.subscriptionStatus || 'trial',
+      trialEndsAt: tenant.trialEndsAt ? tenant.trialEndsAt.split('T')[0] : '',
+    });
+  };
+
+  const handleExtendTrialDays = (days: number) => {
+    const base = billingForm.trialEndsAt ? new Date(`${billingForm.trialEndsAt}T23:59:59`) : new Date();
+    const startFrom = base.getTime() > Date.now() ? base : new Date();
+    const nextDate = new Date(startFrom.getTime() + days * 24 * 60 * 60 * 1000);
+    setBillingForm((prev) => ({
+      ...prev,
+      subscriptionStatus: 'trial',
+      trialEndsAt: nextDate.toISOString().split('T')[0],
+    }));
+  };
+
+  const handleSaveBilling = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!billingTenant) return;
+    setIsSavingBilling(true);
+    try {
+      const trialIso = billingForm.trialEndsAt
+        ? new Date(`${billingForm.trialEndsAt}T23:59:59.000Z`).toISOString()
+        : null;
+
+      await updateTenantBillingInSupabase(billingTenant.id, {
+        plan: billingForm.plan,
+        currentPlan: billingForm.currentPlan,
+        monthlyFee: Number(billingForm.monthlyFee) || 0,
+        subscriptionStatus: billingForm.subscriptionStatus,
+        trialEndsAt: trialIso,
+      });
+
+      await createAuditLogInSupabase({
+        userId: user?.id,
+        tenantId: billingTenant.id,
+        action: 'UPDATE_TENANT_BILLING',
+        resource: 'tenant',
+        resourceId: billingTenant.id,
+        details: billingForm,
+      });
+
+      showFeedback('success', `Plano/Trial de "${billingTenant.name}" atualizado com sucesso!`);
+      setBillingTenant(null);
+      await loadAllAdminData();
+      await refreshTenants();
+    } catch (err: any) {
+      showFeedback('error', err?.message || 'Erro ao atualizar plano/trial.');
+    } finally {
+      setIsSavingBilling(false);
+    }
+  };
+
+  const handleConfirmDeleteTenant = async () => {
+    if (!deletingTenant) return;
+    setIsDeletingTenant(true);
+    try {
+      await deleteTenantInSupabase(deletingTenant.id);
+      await createAuditLogInSupabase({
+        userId: user?.id,
+        action: 'DELETE_TENANT',
+        resource: 'tenant',
+        resourceId: deletingTenant.id,
+        details: { name: deletingTenant.name, slug: deletingTenant.slug },
+      });
+      showFeedback('success', `Empresa "${deletingTenant.name}" excluída do banco de dados.`);
+      setDeletingTenant(null);
+      await loadAllAdminData();
+      await refreshTenants();
+    } catch (err: any) {
+      showFeedback('error', err?.message || 'Erro ao excluir empresa.');
+    } finally {
+      setIsDeletingTenant(false);
+    }
+  };
+
+  const handleUpdateTicketStatus = async (
+    ticket: AdminSupportTicket,
+    status: 'Aberto' | 'Em Atendimento' | 'Resolvido'
+  ) => {
+    try {
+      await updateSupportTicketStatusForAdmin(ticket.id, status);
+      setSupportTickets((prev) =>
+        prev.map((t) => (t.id === ticket.id ? { ...t, status } : t))
+      );
+      showFeedback('success', `Chamado "${ticket.subject}" marcado como ${status}.`);
+    } catch (err: any) {
+      showFeedback('error', err?.message || 'Erro ao atualizar chamado.');
+    }
+  };
 
   const filteredInvoices = invoices.filter((i) => {
     if (invoiceStatusFilter === 'todos') return true;
@@ -338,6 +479,25 @@ export const SuperAdminPortal: React.FC = () => {
             </button>
 
             <button
+              onClick={() => setActiveTab('chamados')}
+              className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-sm font-medium transition-all cursor-pointer ${
+                activeTab === 'chamados'
+                  ? 'bg-purple-600 text-white shadow-md shadow-purple-600/30'
+                  : 'text-slate-400 hover:bg-slate-800 hover:text-slate-200'
+              }`}
+            >
+              <span className="flex items-center gap-3">
+                <span className="material-symbols-outlined text-[1.25rem]">support_agent</span>
+                Chamados
+              </span>
+              {openTicketsCount > 0 && (
+                <span className="text-xs px-2 py-0.5 rounded-full bg-rose-500 text-white font-bold">
+                  {openTicketsCount}
+                </span>
+              )}
+            </button>
+
+            <button
               onClick={() => setActiveTab('faturamento')}
               className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-sm font-medium transition-all cursor-pointer ${
                 activeTab === 'faturamento'
@@ -516,7 +676,7 @@ export const SuperAdminPortal: React.FC = () => {
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-800">
-                        {filteredTenants.map((t) => (
+                        {paginatedTenants.map((t) => (
                           <tr key={t.id} className="hover:bg-slate-800/40">
                             <td className="py-3.5 px-4">
                               <p className="font-bold text-white">{t.name}</p>
@@ -530,6 +690,11 @@ export const SuperAdminPortal: React.FC = () => {
                               <span className="font-bold text-purple-300">{t.plan}</span>
                               <p className="text-[11px] text-slate-400">
                                 R$ {(Number(t.monthlyFee) || 0).toFixed(2)}/mês
+                                {t.subscriptionStatus === 'trial' && t.trialEndsAt && (
+                                  <span className="ml-1.5 text-amber-300">
+                                    • Trial até {new Date(t.trialEndsAt).toLocaleDateString('pt-BR')}
+                                  </span>
+                                )}
                               </p>
                             </td>
                             <td className="py-3.5 px-4">
@@ -544,7 +709,14 @@ export const SuperAdminPortal: React.FC = () => {
                               </span>
                             </td>
                             <td className="py-3.5 px-4 text-right">
-                              <div className="inline-flex items-center gap-2">
+                              <div className="inline-flex items-center gap-1.5 flex-wrap justify-end">
+                                <button
+                                  onClick={() => handleOpenBillingModal(t)}
+                                  className="px-2.5 py-1.5 rounded-lg bg-indigo-500/20 hover:bg-indigo-600 text-indigo-200 hover:text-white font-semibold transition-colors cursor-pointer"
+                                  title="Editar plano, mensalidade ou estender trial"
+                                >
+                                  Plano / Trial
+                                </button>
                                 <button
                                   onClick={() => handleOpenZapiModal(t)}
                                   className={`px-2.5 py-1.5 rounded-lg font-semibold transition-colors cursor-pointer ${
@@ -566,11 +738,18 @@ export const SuperAdminPortal: React.FC = () => {
                                   onClick={() => handleToggleTenantStatus(t)}
                                   className={`px-2.5 py-1.5 rounded-lg font-semibold transition-colors cursor-pointer ${
                                     t.status === 'ativo'
-                                      ? 'bg-rose-500/10 hover:bg-rose-500/20 text-rose-300'
+                                      ? 'bg-amber-500/15 hover:bg-amber-500/25 text-amber-300'
                                       : 'bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-300'
                                   }`}
                                 >
                                   {t.status === 'ativo' ? 'Suspender' : 'Reativar'}
+                                </button>
+                                <button
+                                  onClick={() => setDeletingTenant(t)}
+                                  className="p-1.5 rounded-lg bg-rose-500/10 hover:bg-rose-500/25 text-rose-300 transition-colors cursor-pointer"
+                                  title="Excluir empresa"
+                                >
+                                  <span className="material-symbols-outlined text-base">delete</span>
                                 </button>
                               </div>
                             </td>
@@ -578,6 +757,51 @@ export const SuperAdminPortal: React.FC = () => {
                         ))}
                       </tbody>
                     </table>
+
+                    {/* Paginação da tabela de Empresas */}
+                    <div className="px-4 py-3 bg-slate-900/50 border-t border-slate-800 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-400">
+                      <div className="flex items-center gap-3">
+                        <span>
+                          Mostrando{' '}
+                          <strong className="text-white">
+                            {(safeTenantPage - 1) * tenantsPerPage + 1}–
+                            {Math.min(safeTenantPage * tenantsPerPage, filteredTenants.length)}
+                          </strong>{' '}
+                          de <strong className="text-white">{filteredTenants.length}</strong> empresas
+                        </span>
+                        <select
+                          value={tenantsPerPage}
+                          onChange={(e) => setTenantsPerPage(Number(e.target.value))}
+                          className="px-2 py-1 rounded-lg bg-slate-800 border border-slate-700 text-slate-200 text-xs cursor-pointer"
+                        >
+                          <option value={10}>10 / página</option>
+                          <option value={25}>25 / página</option>
+                          <option value={50}>50 / página</option>
+                        </select>
+                      </div>
+
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          disabled={safeTenantPage <= 1}
+                          onClick={() => setTenantPage((p) => Math.max(1, p - 1))}
+                          className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                        >
+                          Anterior
+                        </button>
+                        <span className="px-2.5 font-bold text-white">
+                          Página {safeTenantPage} de {totalTenantPages}
+                        </span>
+                        <button
+                          type="button"
+                          disabled={safeTenantPage >= totalTenantPages}
+                          onClick={() => setTenantPage((p) => Math.min(totalTenantPages, p + 1))}
+                          className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                        >
+                          Próxima
+                        </button>
+                      </div>
+                    </div>
                   </div>
                 )}
               </div>
@@ -728,6 +952,92 @@ export const SuperAdminPortal: React.FC = () => {
               theme="dark"
               onNotify={(msg, type) => showFeedback(type || 'success', msg)}
             />
+          )}
+
+          {/* ABA: CHAMADOS / SUPORTE GLOBAL */}
+          {activeTab === 'chamados' && (
+            <div className="space-y-6">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-2xl font-bold tracking-tight text-white">Chamados & Suporte Global</h2>
+                  <p className="text-sm text-slate-400 mt-1">
+                    Todos os chamados abertos pelas empresas na tela de Ajuda e Suporte.
+                  </p>
+                </div>
+                <div className="flex gap-2 flex-wrap">
+                  {(['todos', 'Aberto', 'Em Atendimento', 'Resolvido'] as const).map((st) => (
+                    <button
+                      key={st}
+                      onClick={() => setTicketStatusFilter(st)}
+                      className={`px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer ${
+                        ticketStatusFilter === st
+                          ? 'bg-purple-600 text-white'
+                          : 'bg-[#1e293b] border border-slate-700 text-slate-400 hover:text-white'
+                      }`}
+                    >
+                      {st === 'todos' ? 'Todos' : st}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="bg-[#1e293b] rounded-2xl border border-slate-800 overflow-hidden">
+                {filteredSupportTickets.length === 0 ? (
+                  <div className="py-12 text-center text-slate-400 text-sm">
+                    Nenhum chamado encontrado com este filtro.
+                  </div>
+                ) : (
+                  <div className="divide-y divide-slate-800">
+                    {filteredSupportTickets.map((ticket) => {
+                      const tInfo = tenantMap.get(ticket.tenantId);
+                      return (
+                        <div key={ticket.id} className="p-5 flex flex-col md:flex-row md:items-center justify-between gap-4 hover:bg-slate-800/30">
+                          <div className="space-y-1 min-w-0">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="font-bold text-white text-sm">{ticket.subject}</span>
+                              <span
+                                className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                  ticket.status === 'Resolvido'
+                                    ? 'bg-emerald-500/20 text-emerald-300'
+                                    : ticket.status === 'Em Atendimento'
+                                    ? 'bg-amber-500/20 text-amber-300'
+                                    : 'bg-rose-500/20 text-rose-300'
+                                }`}
+                              >
+                                {ticket.status}
+                              </span>
+                            </div>
+                            <p className="text-xs text-slate-300">{ticket.description || 'Sem descrição adicional.'}</p>
+                            <p className="text-[11px] text-slate-400">
+                              Empresa: <strong className="text-slate-200">{tInfo?.name || ticket.tenantId}</strong> • {ticket.createdAt}
+                            </p>
+                          </div>
+
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            {ticket.status !== 'Em Atendimento' && (
+                              <button
+                                onClick={() => handleUpdateTicketStatus(ticket, 'Em Atendimento')}
+                                className="px-3 py-1.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 text-xs font-bold cursor-pointer"
+                              >
+                                Em Atendimento
+                              </button>
+                            )}
+                            {ticket.status !== 'Resolvido' && (
+                              <button
+                                onClick={() => handleUpdateTicketStatus(ticket, 'Resolvido')}
+                                className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer"
+                              >
+                                Marcar Resolvido
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </div>
           )}
 
           {/* ABA 3: AUDITORIA */}
@@ -967,6 +1277,180 @@ export const SuperAdminPortal: React.FC = () => {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Alterar Plano / Mensalidade / Estender Trial */}
+      {billingTenant && (
+        <div
+          className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setBillingTenant(null)}
+        >
+          <div
+            className="w-full max-w-lg bg-[#1e293b] border border-slate-700 rounded-2xl shadow-2xl overflow-hidden text-xs"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-5 py-4 border-b border-slate-800 flex items-center justify-between">
+              <div>
+                <h3 className="text-sm font-bold text-white">Plano, Mensalidade & Trial</h3>
+                <p className="text-[11px] text-slate-400 mt-0.5">{billingTenant.name} (/{billingTenant.slug})</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setBillingTenant(null)}
+                className="p-1 rounded-lg hover:bg-slate-800 text-slate-400 cursor-pointer"
+              >
+                <span className="material-symbols-outlined text-base">close</span>
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveBilling} className="p-5 space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-slate-300 font-semibold mb-1">Plano</label>
+                  <select
+                    value={billingForm.currentPlan}
+                    onChange={(e) => {
+                      const val = e.target.value as 'starter' | 'pro' | 'enterprise';
+                      const mapLabel = { starter: 'Starter', pro: 'Pro', enterprise: 'Enterprise' };
+                      const mapFee = { starter: 97, pro: 197, enterprise: 297 };
+                      setBillingForm((prev) => ({
+                        ...prev,
+                        currentPlan: val,
+                        plan: mapLabel[val],
+                        monthlyFee: mapFee[val],
+                      }));
+                    }}
+                    className="w-full h-10 px-3 rounded-xl bg-slate-900 border border-slate-700 text-white cursor-pointer"
+                  >
+                    <option value="starter">Starter (R$ 97/mês)</option>
+                    <option value="pro">Pro (R$ 197/mês)</option>
+                    <option value="enterprise">Enterprise (R$ 297/mês)</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-slate-300 font-semibold mb-1">Mensalidade (R$)</label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={billingForm.monthlyFee}
+                    onChange={(e) => setBillingForm((prev) => ({ ...prev, monthlyFee: Number(e.target.value) }))}
+                    className="w-full h-10 px-3 rounded-xl bg-slate-900 border border-slate-700 text-white"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-slate-300 font-semibold mb-1">Status da Assinatura</label>
+                  <select
+                    value={billingForm.subscriptionStatus}
+                    onChange={(e) =>
+                      setBillingForm((prev) => ({
+                        ...prev,
+                        subscriptionStatus: e.target.value as any,
+                      }))
+                    }
+                    className="w-full h-10 px-3 rounded-xl bg-slate-900 border border-slate-700 text-white cursor-pointer"
+                  >
+                    <option value="trial">Trial (Período de Testes)</option>
+                    <option value="active">Ativo (Assinante Pagante)</option>
+                    <option value="past_due">Em Atraso</option>
+                    <option value="suspended">Suspenso</option>
+                    <option value="canceled">Cancelado</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-slate-300 font-semibold mb-1">Fim do Trial</label>
+                  <input
+                    type="date"
+                    value={billingForm.trialEndsAt}
+                    onChange={(e) => setBillingForm((prev) => ({ ...prev, trialEndsAt: e.target.value }))}
+                    className="w-full h-10 px-3 rounded-xl bg-slate-900 border border-slate-700 text-white"
+                  />
+                </div>
+              </div>
+
+              <div className="p-3 rounded-xl bg-slate-900/70 border border-slate-800 space-y-2">
+                <span className="text-[11px] font-bold text-slate-300 block">Atalhos rápidos para estender Trial:</span>
+                <div className="flex flex-wrap gap-2">
+                  {[7, 15, 30].map((d) => (
+                    <button
+                      key={d}
+                      type="button"
+                      onClick={() => handleExtendTrialDays(d)}
+                      className="px-3 py-1.5 rounded-lg bg-purple-600/20 hover:bg-purple-600 text-purple-200 hover:text-white font-bold cursor-pointer transition-colors"
+                    >
+                      + {d} dias de Trial
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="flex justify-end gap-2 pt-3 border-t border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setBillingTenant(null)}
+                  className="px-4 py-2 rounded-xl bg-slate-800 text-slate-300 font-semibold cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSavingBilling}
+                  className="px-5 py-2 rounded-xl bg-purple-600 hover:bg-purple-700 text-white font-bold cursor-pointer disabled:opacity-50"
+                >
+                  {isSavingBilling ? 'Salvando...' : 'Salvar Plano / Trial'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Confirmação Estilizada de Exclusão de Empresa */}
+      {deletingTenant && (
+        <div
+          className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setDeletingTenant(null)}
+        >
+          <div
+            className="w-full max-w-md bg-[#1e293b] border border-rose-500/30 rounded-2xl shadow-2xl overflow-hidden text-xs"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="p-5 flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl bg-rose-500/20 text-rose-400 flex items-center justify-center shrink-0">
+                <span className="material-symbols-outlined text-xl">delete_forever</span>
+              </div>
+              <div>
+                <h3 className="text-sm font-bold text-white">Excluir empresa permanentemente?</h3>
+                <p className="text-slate-300 mt-1 leading-relaxed">
+                  Você está prestes a excluir <strong className="text-white">{deletingTenant.name}</strong>{' '}
+                  (<span className="font-mono text-slate-400">/{deletingTenant.slug}</span>). Todos os dados vinculados a esta empresa serão removidos.
+                </p>
+              </div>
+            </div>
+            <div className="px-5 py-3.5 bg-slate-900/60 border-t border-slate-800 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setDeletingTenant(null)}
+                className="px-4 py-2 rounded-xl bg-slate-800 text-slate-300 font-semibold cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={isDeletingTenant}
+                onClick={handleConfirmDeleteTenant}
+                className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold cursor-pointer disabled:opacity-50"
+              >
+                {isDeletingTenant ? 'Excluindo...' : 'Sim, excluir empresa'}
+              </button>
+            </div>
           </div>
         </div>
       )}

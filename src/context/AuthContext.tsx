@@ -276,7 +276,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           const isStaffAccount = userMeta.account_type === 'funcionario';
 
           // Funcionário desativado ou removido da equipe NÃO deve provisionar empresa nova
-          if ((isStaffAccount || hadInactiveMembership) && !isAdmin) {
+          // Super Admin sem empresa vinculada também NÃO deve criar empresa fantasma
+          if (isAdmin) {
+            formattedMemberships = [];
+          } else if (isStaffAccount || hadInactiveMembership) {
             setIsAccountDeactivated(true);
           } else if (!isClientOnly) {
             const emailPrefix = emailToCheck ? emailToCheck.split('@')[0] : 'Empresa';
