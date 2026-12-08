@@ -283,25 +283,46 @@ export const PublicBookingView: React.FC<PublicBookingViewProps> = ({
   const [isSavingSettings, setIsSavingSettings] = useState(false);
   const [isDepositStepActive, setIsDepositStepActive] = useState(false);
 
-  // Cálculo Dinâmico do Sinal
+  // Cálculo Dinâmico do Sinal (respeita PIX/Sinal personalizado do profissional se configurado)
+  const customProfPix =
+    selectedProf !== 'any' && selectedProf?.id
+      ? effectiveTenant?.settings?.professionalPixSettings?.[selectedProf.id]
+      : undefined;
+  const hasCustomProfPix = Boolean(customProfPix?.useCustomPix);
+
+  const effectiveAllowSignal = hasCustomProfPix
+    ? customProfPix?.allowSignalBooking ?? allowSignal
+    : allowSignal;
   const servicePrice = Number(selectedService?.price) || 0;
-  const depositType = effectiveTenant?.settings?.depositType || 'percentage';
-  const depositPercentage = effectiveTenant?.settings?.depositPercentage ?? 30;
+  const depositType = hasCustomProfPix ? 'percentage' : effectiveTenant?.settings?.depositType || 'percentage';
+  const depositPercentage = hasCustomProfPix
+    ? customProfPix?.depositPercentage ?? effectiveTenant?.settings?.depositPercentage ?? 30
+    : effectiveTenant?.settings?.depositPercentage ?? 30;
   const depositFixed = effectiveTenant?.settings?.depositFixedAmount ?? effectiveTenant?.settings?.signalAmount ?? 25;
 
   const calculatedDepositAmount = useMemo(() => {
-    if (!allowSignal) return 0;
+    if (!effectiveAllowSignal) return 0;
     if (depositType === 'fixed') {
       return Math.min(servicePrice, Number(depositFixed) || 0);
     }
     return Math.round(((servicePrice * Number(depositPercentage)) / 100) * 100) / 100;
-  }, [allowSignal, depositType, depositPercentage, depositFixed, servicePrice]);
+  }, [effectiveAllowSignal, depositType, depositPercentage, depositFixed, servicePrice]);
 
   const remainingAmount = Math.max(0, servicePrice - calculatedDepositAmount);
 
-  // Pix Copia e Cola do Estabelecimento para o Sinal
-  const depositPixKey = effectiveTenant?.settings?.depositPixKey || effectiveTenant?.settings?.pixKey || effectiveTenant?.ownerPhone || '11999998888';
-  const depositMerchantName = effectiveTenant?.settings?.depositPixMerchantName || effectiveTenant?.name || 'Estabelecimento';
+  // Pix Copia e Cola do Profissional (se personalizado) ou do Estabelecimento
+  const depositPixKey =
+    (hasCustomProfPix && customProfPix?.pixKey?.trim()) ||
+    effectiveTenant?.settings?.depositPixKey ||
+    effectiveTenant?.settings?.pixKey ||
+    effectiveTenant?.ownerPhone ||
+    '11999998888';
+  const depositMerchantName =
+    (hasCustomProfPix && customProfPix?.merchantName?.trim()) ||
+    (hasCustomProfPix && selectedProf !== 'any' ? selectedProf?.name : undefined) ||
+    effectiveTenant?.settings?.depositPixMerchantName ||
+    effectiveTenant?.name ||
+    'Estabelecimento';
   const depositMerchantCity = effectiveTenant?.settings?.depositPixMerchantCity || effectiveTenant?.address?.split('-')?.[1]?.trim() || 'BRASIL';
   const depositInstructions = effectiveTenant?.settings?.depositInstructions || 'O sinal garante a sua reserva exclusiva de horário e é abatido do valor total no momento do atendimento.';
 
@@ -388,26 +409,65 @@ export const PublicBookingView: React.FC<PublicBookingViewProps> = ({
     }
   }, [availableDays, selectedDate]);
 
-  // Dynamic available time slots based on business hours, past hour restrictions, and appointment conflicts
+  // Dynamic available time slots based on professional or unit business hours, lunch breaks, and conflicts
   const availableSlots = useMemo(() => {
-    const openTime = effectiveTenant?.settings?.businessHours?.open || '08:00';
-    const closeTime = effectiveTenant?.settings?.businessHours?.close || '19:00';
-    const intervalMinutes = effectiveTenant?.settings?.intervalMinutes || 30;
+    const rawProfSchedule =
+      selectedProf !== 'any' && selectedProf
+        ? effectiveTenant?.settings?.professionalSchedules?.[selectedProf.id] ||
+          effectiveTenant?.settings?.professionalSchedules?.[selectedProf.name]
+        : undefined;
+    const profSchedule =
+      rawProfSchedule && rawProfSchedule.useCustomSchedule !== false ? rawProfSchedule : undefined;
+
+    // Verifica se o dia da semana selecionado está liberado para o profissional (ou unidade)
+    const activeWorkDays = profSchedule?.workDays || effectiveTenant?.settings?.workDays;
+    if (selectedDayObj?.isoDate && Array.isArray(activeWorkDays) && activeWorkDays.length > 0) {
+      const [y, m, d] = selectedDayObj.isoDate.split('-').map(Number);
+      const dayOfWeek = new Date(y, m - 1, d).getDay();
+      const weekdayNames = ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'];
+      const targetDayName = weekdayNames[dayOfWeek];
+      if (targetDayName && !activeWorkDays.includes(targetDayName)) {
+        return [];
+      }
+    }
+
+    const openTime = profSchedule?.open || effectiveTenant?.settings?.businessHours?.open || '08:00';
+    const closeTime = profSchedule?.close || effectiveTenant?.settings?.businessHours?.close || '19:00';
+    const intervalMinutes = Math.max(
+      5,
+      Number(profSchedule?.intervalMinutes || effectiveTenant?.settings?.intervalMinutes || 30)
+    );
 
     const [openH, openM] = openTime.split(':').map(Number);
     const [closeH, closeM] = closeTime.split(':').map(Number);
     const openTotalMins = (openH || 8) * 60 + (openM || 0);
     const closeTotalMins = (closeH || 19) * 60 + (closeM || 0);
 
+    let lunchStartMins: number | null = null;
+    let lunchEndMins: number | null = null;
+    if (profSchedule?.lunchStart && profSchedule?.lunchEnd) {
+      const [lsH, lsM] = profSchedule.lunchStart.split(':').map(Number);
+      const [leH, leM] = profSchedule.lunchEnd.split(':').map(Number);
+      if (!Number.isNaN(lsH) && !Number.isNaN(leH)) {
+        lunchStartMins = lsH * 60 + (lsM || 0);
+        lunchEndMins = leH * 60 + (leM || 0);
+      }
+    }
+
     const rawSlots: string[] = [];
     for (let m = openTotalMins; m < closeTotalMins; m += intervalMinutes) {
+      if (lunchStartMins !== null && lunchEndMins !== null && m >= lunchStartMins && m < lunchEndMins) {
+        continue;
+      }
       const h = Math.floor(m / 60);
       const min = m % 60;
       rawSlots.push(`${String(h).padStart(2, '0')}:${String(min).padStart(2, '0')}`);
     }
 
     const now = new Date();
-    const minAdvanceHoursNum = Number(effectiveTenant?.settings?.minAdvanceHours ?? minAdvanceHours ?? 2);
+    const minAdvanceHoursNum = Number(
+      profSchedule?.minAdvanceHours ?? effectiveTenant?.settings?.minAdvanceHours ?? minAdvanceHours ?? 2
+    );
     const minBookingTimeMs = now.getTime() + minAdvanceHoursNum * 60 * 60 * 1000;
     const selectedProfName = selectedProf === 'any' ? null : selectedProf?.name;
     const serviceDuration = parseInt(selectedService?.duration?.replace(/\D/g, '') || '30', 10);
@@ -477,6 +537,8 @@ export const PublicBookingView: React.FC<PublicBookingViewProps> = ({
     effectiveTenant?.settings?.businessHours,
     effectiveTenant?.settings?.intervalMinutes,
     effectiveTenant?.settings?.minAdvanceHours,
+    effectiveTenant?.settings?.workDays,
+    effectiveTenant?.settings?.professionalSchedules,
     minAdvanceHours,
     selectedDayObj,
     selectedProf,
@@ -594,7 +656,7 @@ export const PublicBookingView: React.FC<PublicBookingViewProps> = ({
     }
 
     // Se o estabelecimento exige sinal e ainda não exibiu a tela de pagamento do Pix
-    if (allowSignal && calculatedDepositAmount > 0 && !isDepositStepActive) {
+    if (effectiveAllowSignal && calculatedDepositAmount > 0 && !isDepositStepActive) {
       setIsDepositStepActive(true);
       return;
     }
@@ -760,7 +822,7 @@ export const PublicBookingView: React.FC<PublicBookingViewProps> = ({
       }
 
       // Se exige sinal, grava o registro real na tabela booking_payments do Supabase
-      if (allowSignal && calculatedDepositAmount > 0) {
+      if (effectiveAllowSignal && calculatedDepositAmount > 0) {
         try {
           await createBookingPaymentInSupabase({
             tenantId: effectiveTenant.id,
@@ -2405,7 +2467,7 @@ export const PublicBookingView: React.FC<PublicBookingViewProps> = ({
                         </div>
                       )}
 
-                      {allowSignal && calculatedDepositAmount > 0 && (
+                      {effectiveAllowSignal && calculatedDepositAmount > 0 && (
                         <div className="p-3.5 rounded-xl bg-purple-50 border border-purple-200 text-xs text-purple-900 flex items-start gap-2.5">
                           <span className="material-symbols-outlined text-purple-700 text-[1.25rem] shrink-0">
                             {configuredGateway === 'mercadopago' ? 'account_balance' : 'savings'}
@@ -2436,7 +2498,7 @@ export const PublicBookingView: React.FC<PublicBookingViewProps> = ({
                           disabled={isSubmitting}
                           className="px-6 py-2.5 rounded-xl bg-emerald-600 text-white font-bold text-xs sm:text-sm hover:bg-emerald-700 transition-all shadow-sm flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
                         >
-                          {allowSignal && calculatedDepositAmount > 0
+                          {effectiveAllowSignal && calculatedDepositAmount > 0
                             ? configuredGateway === 'mercadopago'
                               ? 'Avançar para Pagamento (Mercado Pago)'
                               : 'Avançar para Pagamento do Sinal'

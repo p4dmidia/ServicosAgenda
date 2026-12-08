@@ -235,6 +235,11 @@ export interface Database {
           role: string | null;
           phone: string | null;
           email: string | null;
+          registration_number: string | null;
+          specialties: string[] | null;
+          address: string | null;
+          instagram: string | null;
+          bio: string | null;
           color_class: string;
           photo_url: string | null;
           is_active: boolean;
@@ -249,6 +254,11 @@ export interface Database {
           role?: string | null;
           phone?: string | null;
           email?: string | null;
+          registration_number?: string | null;
+          specialties?: string[] | null;
+          address?: string | null;
+          instagram?: string | null;
+          bio?: string | null;
           color_class?: string;
           photo_url?: string | null;
           is_active?: boolean;
@@ -263,6 +273,11 @@ export interface Database {
           role?: string | null;
           phone?: string | null;
           email?: string | null;
+          registration_number?: string | null;
+          specialties?: string[] | null;
+          address?: string | null;
+          instagram?: string | null;
+          bio?: string | null;
           color_class?: string;
           photo_url?: string | null;
           is_active?: boolean;

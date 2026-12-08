@@ -1,13 +1,14 @@
 import React, { useState } from 'react';
 import { Professional, Appointment, ScreenType } from '../types';
+import { ProfessionalWriteInput } from '../services/catalogService';
 import { useTenant } from '../context/TenantContext';
 
 interface ProfissionaisViewProps {
   professionals?: Professional[];
   appointments?: Appointment[];
   onNavigate?: (screen: ScreenType) => void;
-  onAddProfessional?: (prof: { name: string; role: string; phone?: string; email?: string; colorClass?: string; photo?: string }) => Promise<void>;
-  onUpdateProfessional?: (id: string, prof: { name?: string; role?: string; phone?: string; email?: string; colorClass?: string; photo?: string }) => Promise<void>;
+  onAddProfessional?: (prof: ProfessionalWriteInput) => Promise<void>;
+  onUpdateProfessional?: (id: string, prof: Partial<ProfessionalWriteInput>) => Promise<void>;
   onDeleteProfessional?: (id: string) => Promise<void>;
   onTriggerToast: (msg: string) => void;
   onOpenNewAppointment: () => void;
@@ -28,8 +29,13 @@ export const ProfissionaisView: React.FC<ProfissionaisViewProps> = ({
   const [editingProf, setEditingProf] = useState<Professional | null>(null);
   const [name, setName] = useState('');
   const [role, setRole] = useState('');
+  const [registrationNumber, setRegistrationNumber] = useState('');
+  const [specialtiesText, setSpecialtiesText] = useState('');
   const [phone, setPhone] = useState('');
   const [email, setEmail] = useState('');
+  const [instagram, setInstagram] = useState('');
+  const [address, setAddress] = useState('');
+  const [bio, setBio] = useState('');
   const [colorClass, setColorClass] = useState('bg-purple-600');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -128,8 +134,13 @@ export const ProfissionaisView: React.FC<ProfissionaisViewProps> = ({
     setEditingProf(null);
     setName('');
     setRole('');
+    setRegistrationNumber('');
+    setSpecialtiesText('');
     setPhone('');
     setEmail('');
+    setInstagram('');
+    setAddress('');
+    setBio('');
     setColorClass('bg-purple-600');
     setIsModalOpen(true);
   };
@@ -138,8 +149,13 @@ export const ProfissionaisView: React.FC<ProfissionaisViewProps> = ({
     setEditingProf(prof);
     setName(prof.name);
     setRole(prof.role || 'Especialista');
-    setPhone('');
-    setEmail('');
+    setRegistrationNumber(prof.registrationNumber || '');
+    setSpecialtiesText((prof.specialties || []).join(', '));
+    setPhone(prof.phone || '');
+    setEmail(prof.email || '');
+    setInstagram(prof.instagram || '');
+    setAddress(prof.address || '');
+    setBio(prof.bio || '');
     setColorClass(prof.colorClass || 'bg-purple-600');
     setIsModalOpen(true);
   };
@@ -148,28 +164,34 @@ export const ProfissionaisView: React.FC<ProfissionaisViewProps> = ({
     e.preventDefault();
     if (!name.trim()) return;
 
+    const parsedSpecialties = specialtiesText
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+
+    const payload: ProfessionalWriteInput = {
+      name: name.trim(),
+      role: role.trim() || 'Especialista',
+      registrationNumber: registrationNumber.trim() || undefined,
+      specialties: parsedSpecialties,
+      phone: phone.trim() || undefined,
+      email: email.trim() || undefined,
+      instagram: instagram.trim() || undefined,
+      address: address.trim() || undefined,
+      bio: bio.trim() || undefined,
+      colorClass,
+    };
+
     setIsSubmitting(true);
     try {
       if (editingProf) {
         if (onUpdateProfessional) {
-          await onUpdateProfessional(editingProf.id, {
-            name: name.trim(),
-            role: role.trim() || 'Especialista',
-            phone: phone.trim() || undefined,
-            email: email.trim() || undefined,
-            colorClass,
-          });
+          await onUpdateProfessional(editingProf.id, payload);
         }
         onTriggerToast(`Profissional ${name} atualizado com sucesso!`);
       } else {
         if (onAddProfessional) {
-          await onAddProfessional({
-            name: name.trim(),
-            role: role.trim() || 'Especialista',
-            phone: phone.trim() || undefined,
-            email: email.trim() || undefined,
-            colorClass,
-          });
+          await onAddProfessional(payload);
         }
         onTriggerToast(`Profissional ${name} cadastrado com sucesso!`);
       }
@@ -178,8 +200,13 @@ export const ProfissionaisView: React.FC<ProfissionaisViewProps> = ({
       setEditingProf(null);
       setName('');
       setRole('');
+      setRegistrationNumber('');
+      setSpecialtiesText('');
       setPhone('');
       setEmail('');
+      setInstagram('');
+      setAddress('');
+      setBio('');
     } catch (err: any) {
       onTriggerToast(err?.message || 'Erro ao salvar profissional.');
     } finally {
@@ -295,9 +322,16 @@ export const ProfissionaisView: React.FC<ProfissionaisViewProps> = ({
                       {prof.name}
                     </h3>
                     <p className="text-xs text-[#4a4455] font-medium">{prof.role}</p>
-                    <span className="inline-block mt-1 text-[0.625rem] px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 font-semibold">
-                      Ativo no sistema
-                    </span>
+                    <div className="flex flex-wrap items-center gap-1.5 mt-1">
+                      <span className="inline-block text-[0.625rem] px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 font-semibold">
+                        Ativo no sistema
+                      </span>
+                      {prof.registrationNumber && (
+                        <span className="inline-block text-[0.625rem] px-2 py-0.5 rounded-full bg-purple-50 text-[#630ed4] border border-purple-200 font-bold">
+                          {prof.registrationNumber}
+                        </span>
+                      )}
+                    </div>
                   </div>
                 </div>
 
@@ -318,6 +352,46 @@ export const ProfissionaisView: React.FC<ProfissionaisViewProps> = ({
                   </button>
                 </div>
               </div>
+
+              {(prof.specialties?.length || prof.email || prof.instagram || prof.address) && (
+                <div className="mt-3 pt-3 border-t border-[#f2f3ff] space-y-1.5 text-[11px] text-[#4a4455]">
+                  {prof.specialties && prof.specialties.length > 0 && (
+                    <div className="flex flex-wrap gap-1">
+                      {prof.specialties.slice(0, 4).map((sp, i) => (
+                        <span
+                          key={i}
+                          className="px-2 py-0.5 rounded-md bg-[#f2f3ff] text-[#630ed4] font-semibold text-[10px]"
+                        >
+                          {sp}
+                        </span>
+                      ))}
+                      {prof.specialties.length > 4 && (
+                        <span className="px-1.5 py-0.5 rounded-md bg-slate-100 text-slate-600 text-[10px]">
+                          +{prof.specialties.length - 4}
+                        </span>
+                      )}
+                    </div>
+                  )}
+                  {prof.email && (
+                    <p className="flex items-center gap-1.5 truncate">
+                      <span className="material-symbols-outlined text-xs text-[#7b7487]">mail</span>
+                      <span className="truncate">{prof.email}</span>
+                    </p>
+                  )}
+                  {prof.instagram && (
+                    <p className="flex items-center gap-1.5 truncate">
+                      <span className="material-symbols-outlined text-xs text-[#7b7487]">alternate_email</span>
+                      <span className="truncate">{prof.instagram}</span>
+                    </p>
+                  )}
+                  {prof.address && (
+                    <p className="flex items-center gap-1.5 truncate">
+                      <span className="material-symbols-outlined text-xs text-[#7b7487]">location_on</span>
+                      <span className="truncate">{prof.address}</span>
+                    </p>
+                  )}
+                </div>
+              )}
 
               <div className="my-5 flex flex-col gap-2.5">
                 <div className="flex items-center justify-between text-xs">
@@ -622,10 +696,10 @@ export const ProfissionaisView: React.FC<ProfissionaisViewProps> = ({
           onClick={() => setIsModalOpen(false)}
         >
           <div
-            className="bg-white rounded-2xl w-full max-w-md shadow-2xl border border-[#eaedff] overflow-hidden animate-in zoom-in-95 duration-200"
+            className="bg-white rounded-2xl w-full max-w-xl shadow-2xl border border-[#eaedff] overflow-hidden animate-in zoom-in-95 duration-200 max-h-[92vh] flex flex-col"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="p-5 bg-[#f2f3ff] border-b border-[#eaedff] flex items-center justify-between">
+            <div className="p-5 bg-[#f2f3ff] border-b border-[#eaedff] flex items-center justify-between shrink-0">
               <div className="flex items-center gap-2.5">
                 <div className="w-8 h-8 rounded-lg bg-[#7c3aed] text-white flex items-center justify-center">
                   <span className="material-symbols-outlined text-[1.25rem]">badge</span>
@@ -635,51 +709,99 @@ export const ProfissionaisView: React.FC<ProfissionaisViewProps> = ({
                     {editingProf ? 'Editar Profissional' : 'Novo Profissional'}
                   </h2>
                   <p className="text-xs text-[#4a4455]">
-                    {editingProf ? 'Atualize as informações do especialista' : 'Adicione um membro à equipe'}
+                    {editingProf ? 'Atualize o perfil completo do especialista' : 'Cadastre os dados profissionais, registro e contato'}
                   </p>
                 </div>
               </div>
               <button
+                type="button"
                 onClick={() => setIsModalOpen(false)}
-                className="p-1 rounded-lg hover:bg-white text-[#7b7487] hover:text-[#131b2e]"
+                className="p-1 rounded-lg hover:bg-white text-[#7b7487] hover:text-[#131b2e] cursor-pointer"
               >
                 <span className="material-symbols-outlined text-[1.25rem]">close</span>
               </button>
             </div>
 
-            <form onSubmit={handleSubmit} className="p-5 flex flex-col gap-4">
-              <div>
-                <label className="text-xs font-semibold text-[#131b2e] block mb-1">
-                  Nome Completo *
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  placeholder="Ex: Carlos Barbeiro / Dra. Mariana"
-                  className="w-full h-10 px-3 rounded-lg border border-[#cbd5e1] text-sm text-[#131b2e] focus:outline-none focus:border-[#7c3aed]"
-                />
-              </div>
-
-              <div>
-                <label className="text-xs font-semibold text-[#131b2e] block mb-1">
-                  Cargo / Especialidade *
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={role}
-                  onChange={(e) => setRole(e.target.value)}
-                  placeholder="Ex: Barbeiro Chefe / Biomédico"
-                  className="w-full h-10 px-3 rounded-lg border border-[#cbd5e1] text-sm text-[#131b2e] focus:outline-none focus:border-[#7c3aed]"
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
+            <form onSubmit={handleSubmit} className="p-5 flex flex-col gap-4 overflow-y-auto flex-1">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="text-xs font-semibold text-[#131b2e] block mb-1">
-                    WhatsApp (Opcional)
+                    Nome Completo *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    placeholder="Ex: Dra. Mariana Silva / Carlos Barbeiro"
+                    className="w-full h-10 px-3 rounded-lg border border-[#cbd5e1] text-sm text-[#131b2e] focus:outline-none focus:border-[#7c3aed]"
+                  />
+                </div>
+
+                <div>
+                  <label className="text-xs font-semibold text-[#131b2e] block mb-1">
+                    Cargo / Função *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={role}
+                    onChange={(e) => setRole(e.target.value)}
+                    placeholder="Ex: Dermatologista / Biomédico / Barbeiro"
+                    className="w-full h-10 px-3 rounded-lg border border-[#cbd5e1] text-sm text-[#131b2e] focus:outline-none focus:border-[#7c3aed]"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="text-xs font-semibold text-[#131b2e] block mb-1">
+                    Matrícula / Registro (CRM, CRO, CRBM...)
+                  </label>
+                  <input
+                    type="text"
+                    value={registrationNumber}
+                    onChange={(e) => setRegistrationNumber(e.target.value)}
+                    placeholder="Ex: CRM-SP 123456"
+                    className="w-full h-10 px-3 rounded-lg border border-[#cbd5e1] text-sm text-[#131b2e] focus:outline-none focus:border-[#7c3aed]"
+                  />
+                </div>
+
+                <div>
+                  <label className="text-xs font-semibold text-[#131b2e] block mb-1">
+                    Cor de Destaque
+                  </label>
+                  <select
+                    value={colorClass}
+                    onChange={(e) => setColorClass(e.target.value)}
+                    className="w-full h-10 px-3 rounded-lg border border-[#cbd5e1] text-xs sm:text-sm text-[#131b2e] focus:outline-none focus:border-[#7c3aed] bg-white cursor-pointer"
+                  >
+                    {colorOptions.map((c) => (
+                      <option key={c.value} value={c.value}>
+                        {c.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label className="text-xs font-semibold text-[#131b2e] block mb-1">
+                  Especialidades (separe por vírgula)
+                </label>
+                <input
+                  type="text"
+                  value={specialtiesText}
+                  onChange={(e) => setSpecialtiesText(e.target.value)}
+                  placeholder="Ex: Harmonização Facial, Botox, Bioestimulador, Laser"
+                  className="w-full h-10 px-3 rounded-lg border border-[#cbd5e1] text-sm text-[#131b2e] focus:outline-none focus:border-[#7c3aed]"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="text-xs font-semibold text-[#131b2e] block mb-1">
+                    WhatsApp / Telefone
                   </label>
                   <input
                     type="text"
@@ -692,20 +814,57 @@ export const ProfissionaisView: React.FC<ProfissionaisViewProps> = ({
 
                 <div>
                   <label className="text-xs font-semibold text-[#131b2e] block mb-1">
-                    Cor de Destaque
+                    E-mail Profissional
                   </label>
-                  <select
-                    value={colorClass}
-                    onChange={(e) => setColorClass(e.target.value)}
-                    className="w-full h-10 px-3 rounded-lg border border-[#cbd5e1] text-xs sm:text-sm text-[#131b2e] focus:outline-none focus:border-[#7c3aed] bg-white"
-                  >
-                    {colorOptions.map((c) => (
-                      <option key={c.value} value={c.value}>
-                        {c.label}
-                      </option>
-                    ))}
-                  </select>
+                  <input
+                    type="email"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder="contato@profissional.com.br"
+                    className="w-full h-10 px-3 rounded-lg border border-[#cbd5e1] text-xs sm:text-sm text-[#131b2e] focus:outline-none focus:border-[#7c3aed]"
+                  />
                 </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="text-xs font-semibold text-[#131b2e] block mb-1">
+                    Instagram
+                  </label>
+                  <input
+                    type="text"
+                    value={instagram}
+                    onChange={(e) => setInstagram(e.target.value)}
+                    placeholder="@dr.exemplo"
+                    className="w-full h-10 px-3 rounded-lg border border-[#cbd5e1] text-xs sm:text-sm text-[#131b2e] focus:outline-none focus:border-[#7c3aed]"
+                  />
+                </div>
+
+                <div>
+                  <label className="text-xs font-semibold text-[#131b2e] block mb-1">
+                    Endereço / Sala de Atendimento
+                  </label>
+                  <input
+                    type="text"
+                    value={address}
+                    onChange={(e) => setAddress(e.target.value)}
+                    placeholder="Ex: Av. Paulista, 1000 - Sala 42"
+                    className="w-full h-10 px-3 rounded-lg border border-[#cbd5e1] text-xs sm:text-sm text-[#131b2e] focus:outline-none focus:border-[#7c3aed]"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="text-xs font-semibold text-[#131b2e] block mb-1">
+                  Resumo / Bio Profissional (Opcional)
+                </label>
+                <textarea
+                  rows={2}
+                  value={bio}
+                  onChange={(e) => setBio(e.target.value)}
+                  placeholder="Breve descrição da formação e experiência do profissional..."
+                  className="w-full p-2.5 rounded-lg border border-[#cbd5e1] text-xs sm:text-sm text-[#131b2e] focus:outline-none focus:border-[#7c3aed]"
+                />
               </div>
 
               <div className="flex items-center justify-end gap-2 pt-3 border-t border-[#eaedff]">

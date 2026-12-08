@@ -2,6 +2,8 @@ import React, { useState, useEffect, useRef } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useTenant } from '../context/TenantContext';
 import { useAuth } from '../context/AuthContext';
+import { Professional } from '../types';
+import { fetchProfessionalsFromSupabase } from '../services/catalogService';
 import { ContractModal } from './auth/ContractModal';
 import { TeamUsersManager } from './TeamUsersManager';
 
@@ -83,6 +85,76 @@ export const ConfiguracoesView: React.FC<ConfiguracoesViewProps> = ({ onTriggerT
   const [isSaving, setIsSaving] = useState(false);
   const [isUploadingLogo, setIsUploadingLogo] = useState(false);
   const [isContractModalOpen, setIsContractModalOpen] = useState(false);
+  const [professionals, setProfessionals] = useState<Professional[]>([]);
+
+  // Per-professional customization state (Agenda)
+  const [agendaScope, setAgendaScope] = useState<'unit' | string>('unit');
+  const [profUseCustomSchedule, setProfUseCustomSchedule] = useState(false);
+  const [profOpenTime, setProfOpenTime] = useState('08:00');
+  const [profCloseTime, setProfCloseTime] = useState('19:00');
+  const [profLunchStart, setProfLunchStart] = useState('12:00');
+  const [profLunchEnd, setProfLunchEnd] = useState('13:00');
+  const [profIntervalMinutes, setProfIntervalMinutes] = useState('15');
+  const [profMinAdvanceHours, setProfMinAdvanceHours] = useState('2');
+  const [profWorkDays, setProfWorkDays] = useState<string[]>([
+    'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado',
+  ]);
+
+  // Per-professional customization state (PIX & Sinal)
+  const [pixScope, setPixScope] = useState<'unit' | string>('unit');
+  const [profUseCustomPix, setProfUseCustomPix] = useState(false);
+  const [profPixKeyType, setProfPixKeyType] = useState<'cpf' | 'cnpj' | 'email' | 'telefone' | 'aleatoria'>('telefone');
+  const [profPixKey, setProfPixKey] = useState('');
+  const [profPixMerchantName, setProfPixMerchantName] = useState('');
+  const [profRequireSignal, setProfRequireSignal] = useState(false);
+  const [profSignalPercentage, setProfSignalPercentage] = useState<number>(30);
+
+  useEffect(() => {
+    if (!activeTenant?.id) {
+      setProfessionals([]);
+      return;
+    }
+    fetchProfessionalsFromSupabase(activeTenant.id)
+      .then((list) => setProfessionals(list || []))
+      .catch(() => setProfessionals([]));
+  }, [activeTenant?.id]);
+
+  // Sync per-professional agenda form whenever scope changes
+  useEffect(() => {
+    if (agendaScope === 'unit' || !activeTenant) return;
+    const prof = professionals.find((p) => p.id === agendaScope);
+    const saved =
+      activeTenant.settings?.professionalSchedules?.[agendaScope] ||
+      (prof ? activeTenant.settings?.professionalSchedules?.[prof.name] : undefined);
+
+    const isCustom = Boolean(saved && saved.useCustomSchedule !== false);
+    setProfUseCustomSchedule(isCustom);
+    setProfOpenTime(saved?.open || activeTenant.settings?.businessHours?.open || '08:00');
+    setProfCloseTime(saved?.close || activeTenant.settings?.businessHours?.close || '19:00');
+    setProfLunchStart(saved?.lunchStart || '12:00');
+    setProfLunchEnd(saved?.lunchEnd || '13:00');
+    setProfIntervalMinutes(String(saved?.intervalMinutes ?? activeTenant.settings?.intervalMinutes ?? 15));
+    setProfMinAdvanceHours(String(saved?.minAdvanceHours ?? activeTenant.settings?.minAdvanceHours ?? 2));
+    setProfWorkDays(
+      saved?.workDays && saved.workDays.length > 0
+        ? saved.workDays
+        : activeTenant.settings?.workDays || ['Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado']
+    );
+  }, [agendaScope, activeTenant, professionals]);
+
+  // Sync per-professional PIX form whenever scope changes
+  useEffect(() => {
+    if (pixScope === 'unit' || !activeTenant) return;
+    const prof = professionals.find((p) => p.id === pixScope);
+    const saved = activeTenant.settings?.professionalPixSettings?.[pixScope];
+
+    setProfUseCustomPix(Boolean(saved?.useCustomPix));
+    setProfPixKeyType(saved?.pixKeyType || activeTenant.settings?.depositPixKeyType || 'telefone');
+    setProfPixKey(saved?.pixKey || '');
+    setProfPixMerchantName(saved?.merchantName || prof?.name || activeTenant.name || '');
+    setProfRequireSignal(saved?.allowSignalBooking ?? activeTenant.settings?.allowSignalBooking ?? false);
+    setProfSignalPercentage(saved?.depositPercentage ?? activeTenant.settings?.depositPercentage ?? 30);
+  }, [pixScope, activeTenant, professionals]);
 
   const setActiveTab = (tab: TabType) => {
     setActiveTabState(tab);
@@ -263,20 +335,55 @@ export const ConfiguracoesView: React.FC<ConfiguracoesViewProps> = ({ onTriggerT
     if (e) e.preventDefault();
     setIsSaving(true);
     try {
-      const updatedSettings = {
-        ...activeTenant.settings,
-        businessHours: {
-          open: openTime,
-          close: closeTime,
-        },
-        intervalMinutes: Number(intervalMinutes),
-        minAdvanceHours: Number(minAdvanceHours),
-        workDays,
-      };
-      await updateTenant(activeTenant.id, {
-        settings: updatedSettings,
-      });
-      onTriggerToast('Parâmetros operacionais da agenda atualizados com sucesso!');
+      if (agendaScope === 'unit') {
+        const updatedSettings = {
+          ...activeTenant.settings,
+          businessHours: {
+            open: openTime,
+            close: closeTime,
+          },
+          intervalMinutes: Number(intervalMinutes),
+          minAdvanceHours: Number(minAdvanceHours),
+          workDays,
+        };
+        await updateTenant(activeTenant.id, {
+          settings: updatedSettings,
+        });
+        onTriggerToast('Parâmetros operacionais da agenda da unidade atualizados com sucesso!');
+      } else {
+        const prof = professionals.find((p) => p.id === agendaScope);
+        const existingSchedules = { ...(activeTenant.settings?.professionalSchedules || {}) };
+
+        if (profUseCustomSchedule) {
+          const scheduleData = {
+            useCustomSchedule: true,
+            workDays: profWorkDays,
+            open: profOpenTime,
+            close: profCloseTime,
+            lunchStart: profLunchStart,
+            lunchEnd: profLunchEnd,
+            intervalMinutes: Number(profIntervalMinutes) || 15,
+            minAdvanceHours: Number(profMinAdvanceHours) || 0,
+          };
+          existingSchedules[agendaScope] = scheduleData;
+          if (prof?.name) existingSchedules[prof.name] = scheduleData;
+        } else {
+          delete existingSchedules[agendaScope];
+          if (prof?.name) delete existingSchedules[prof.name];
+        }
+
+        await updateTenant(activeTenant.id, {
+          settings: {
+            ...activeTenant.settings,
+            professionalSchedules: existingSchedules,
+          },
+        });
+        onTriggerToast(
+          profUseCustomSchedule
+            ? `Agenda personalizada de ${prof?.name || 'profissional'} salva com sucesso!`
+            : `${prof?.name || 'Profissional'} voltou a usar a agenda padrão da unidade.`
+        );
+      }
     } catch (err) {
       console.error(err);
       onTriggerToast('Erro ao salvar regras de agenda.');
@@ -314,20 +421,52 @@ export const ConfiguracoesView: React.FC<ConfiguracoesViewProps> = ({ onTriggerT
     if (e) e.preventDefault();
     setIsSaving(true);
     try {
-      const clampedPct = Math.min(100, Math.max(1, Number(signalPercentage) || 30));
-      const updatedSettings = {
-        ...activeTenant.settings,
-        pixKey: pixKey.trim(),
-        depositPixKey: pixKey.trim(),
-        allowSignalBooking: requireSignal,
-        depositType: 'percentage' as const,
-        depositPercentage: clampedPct,
-      };
-      await updateTenant(activeTenant.id, {
-        settings: updatedSettings,
-      });
-      setSignalPercentage(clampedPct);
-      onTriggerToast('Integrações e percentual de sinal Pix salvos no banco com sucesso!');
+      if (pixScope === 'unit') {
+        const clampedPct = Math.min(100, Math.max(1, Number(signalPercentage) || 30));
+        const updatedSettings = {
+          ...activeTenant.settings,
+          pixKey: pixKey.trim(),
+          depositPixKey: pixKey.trim(),
+          allowSignalBooking: requireSignal,
+          depositType: 'percentage' as const,
+          depositPercentage: clampedPct,
+        };
+        await updateTenant(activeTenant.id, {
+          settings: updatedSettings,
+        });
+        setSignalPercentage(clampedPct);
+        onTriggerToast('Integrações e percentual de sinal Pix da unidade salvos no banco com sucesso!');
+      } else {
+        const prof = professionals.find((p) => p.id === pixScope);
+        const clampedProfPct = Math.min(100, Math.max(1, Number(profSignalPercentage) || 30));
+        const existingPix = { ...(activeTenant.settings?.professionalPixSettings || {}) };
+
+        if (profUseCustomPix) {
+          existingPix[pixScope] = {
+            useCustomPix: true,
+            pixKeyType: profPixKeyType,
+            pixKey: profPixKey.trim(),
+            merchantName: profPixMerchantName.trim() || prof?.name || activeTenant.name,
+            allowSignalBooking: profRequireSignal,
+            depositPercentage: clampedProfPct,
+          };
+        } else {
+          delete existingPix[pixScope];
+        }
+
+        await updateTenant(activeTenant.id, {
+          settings: {
+            ...activeTenant.settings,
+            professionalPixSettings: existingPix,
+          },
+        });
+        setProfSignalPercentage(clampedProfPct);
+        onTriggerToast(
+          profUseCustomPix
+            ? `Chave PIX e sinal personalizados de ${prof?.name || 'profissional'} salvos com sucesso!`
+            : `${prof?.name || 'Profissional'} voltou a usar o PIX padrão da unidade.`
+        );
+      }
     } catch (err: any) {
       console.error(err);
       onTriggerToast(err?.message || 'Erro ao salvar integrações.');
@@ -774,99 +913,286 @@ export const ConfiguracoesView: React.FC<ConfiguracoesViewProps> = ({ onTriggerT
       )}
 
       {/* ======================================================== */}
-      {/* ABA 2: REGRAS DA AGENDA                                  */}
+      {/* ABA 2: REGRAS DA AGENDA (UNIDADE OU POR PROFISSIONAL)    */}
       {/* ======================================================== */}
       {activeTab === 'agenda' && (
         <form onSubmit={handleSaveAgenda} className="w-full bg-white rounded-2xl border border-[#eaedff] p-6 shadow-sm space-y-6">
-          <div>
-            <h3 className="text-base font-bold text-[#131b2e]">Operação e Grade de Horários</h3>
-            <p className="text-xs text-[#7b7487]">Defina a jornada de trabalho e intervalos entre consultas.</p>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
             <div>
-              <label className="block text-xs font-bold text-[#131b2e] mb-1">Horário de Abertura</label>
-              <input
-                type="time"
-                value={openTime}
-                onChange={(e) => setOpenTime(e.target.value)}
-                className="w-full px-3.5 py-2.5 rounded-xl border border-[#eaedff] text-sm focus:outline-none focus:border-[#7c3aed]"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-bold text-[#131b2e] mb-1">Horário de Fechamento</label>
-              <input
-                type="time"
-                value={closeTime}
-                onChange={(e) => setCloseTime(e.target.value)}
-                className="w-full px-3.5 py-2.5 rounded-xl border border-[#eaedff] text-sm focus:outline-none focus:border-[#7c3aed]"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-bold text-[#131b2e] mb-1">Higienização / Intervalo (minutos)</label>
-              <select
-                value={intervalMinutes}
-                onChange={(e) => setIntervalMinutes(e.target.value)}
-                className="w-full px-3.5 py-2.5 rounded-xl border border-[#eaedff] text-sm focus:outline-none focus:border-[#7c3aed]"
-              >
-                <option value="0">Sem intervalo</option>
-                <option value="5">5 minutos</option>
-                <option value="10">10 minutos</option>
-                <option value="15">15 minutos (Recomendado)</option>
-                <option value="20">20 minutos</option>
-                <option value="30">30 minutos</option>
-                <option value="45">45 minutos</option>
-                <option value="60">60 minutos</option>
-              </select>
-            </div>
-
-            <div>
-              <label className="block text-xs font-bold text-[#131b2e] mb-1">Antecedência Mínima para Agendar</label>
-              <select
-                value={minAdvanceHours}
-                onChange={(e) => setMinAdvanceHours(e.target.value)}
-                className="w-full px-3.5 py-2.5 rounded-xl border border-[#eaedff] text-sm focus:outline-none focus:border-[#7c3aed]"
-              >
-                <option value="0">Imediato (Sem antecedência)</option>
-                <option value="1">1 hora antes</option>
-                <option value="2">2 horas antes</option>
-                <option value="3">3 horas antes</option>
-                <option value="4">4 horas antes</option>
-                <option value="6">6 horas antes</option>
-                <option value="12">12 horas antes</option>
-                <option value="24">24 horas antes</option>
-                <option value="48">48 horas antes</option>
-              </select>
+              <h3 className="text-base font-bold text-[#131b2e]">Operação e Grade de Horários</h3>
+              <p className="text-xs text-[#7b7487]">
+                Defina a jornada padrão da unidade ou personalize horários individuais por profissional.
+              </p>
             </div>
           </div>
 
-          <div className="p-4 rounded-xl bg-[#f8f9fa] border border-[#eaedff] space-y-2">
-            <h4 className="text-xs font-bold text-[#131b2e]">Dias de Atendimento na Semana (Clique para ativar/desativar)</h4>
-            <div className="flex flex-wrap gap-2 pt-1">
-              {ALL_WEEK_DAYS.map((day) => {
-                const isActive = workDays.includes(day);
+          {/* Seletor: Padrão da Unidade vs Profissionais */}
+          <div className="p-3 rounded-xl bg-[#f8f9ff] border border-[#eaedff] space-y-2">
+            <span className="text-[11px] font-bold uppercase tracking-wider text-[#630ed4] block">
+              Configurar agenda para:
+            </span>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => setAgendaScope('unit')}
+                className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer flex items-center gap-1.5 ${
+                  agendaScope === 'unit'
+                    ? 'bg-[#7c3aed] text-white border-[#7c3aed] shadow-xs'
+                    : 'bg-white text-[#131b2e] border-[#eaedff] hover:border-[#7c3aed]'
+                }`}
+              >
+                <span className="material-symbols-outlined text-sm">storefront</span>
+                Padrão da Unidade
+              </button>
+
+              {professionals.map((prof) => {
+                const hasCustom = Boolean(
+                  activeTenant.settings?.professionalSchedules?.[prof.id] &&
+                    activeTenant.settings?.professionalSchedules?.[prof.id]?.useCustomSchedule !== false
+                );
                 return (
                   <button
-                    key={day}
+                    key={prof.id}
                     type="button"
-                    onClick={() => toggleWorkDay(day)}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-bold border flex items-center gap-1 transition-all cursor-pointer ${
-                      isActive
-                        ? 'bg-[#f2f3ff] text-[#7c3aed] border-purple-200 shadow-xs'
-                        : 'bg-gray-100 text-gray-400 border-gray-200 hover:bg-gray-200'
+                    onClick={() => setAgendaScope(prof.id)}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer flex items-center gap-1.5 ${
+                      agendaScope === prof.id
+                        ? 'bg-[#7c3aed] text-white border-[#7c3aed] shadow-xs'
+                        : 'bg-white text-[#131b2e] border-[#eaedff] hover:border-[#7c3aed]'
                     }`}
                   >
-                    <span className="material-symbols-outlined text-[1rem]">
-                      {isActive ? 'check' : 'close'}
-                    </span>
-                    {day} {!isActive && '(Fechado)'}
+                    <span>{prof.name}</span>
+                    {hasCustom && (
+                      <span
+                        className={`text-[10px] px-1.5 py-0.2 rounded-full font-bold ${
+                          agendaScope === prof.id
+                            ? 'bg-white/20 text-white'
+                            : 'bg-emerald-100 text-emerald-700'
+                        }`}
+                      >
+                        Personalizada
+                      </span>
+                    )}
                   </button>
                 );
               })}
             </div>
           </div>
+
+          {agendaScope === 'unit' ? (
+            <>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                <div>
+                  <label className="block text-xs font-bold text-[#131b2e] mb-1">Horário de Abertura</label>
+                  <input
+                    type="time"
+                    value={openTime}
+                    onChange={(e) => setOpenTime(e.target.value)}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-[#eaedff] text-sm focus:outline-none focus:border-[#7c3aed]"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-[#131b2e] mb-1">Horário de Fechamento</label>
+                  <input
+                    type="time"
+                    value={closeTime}
+                    onChange={(e) => setCloseTime(e.target.value)}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-[#eaedff] text-sm focus:outline-none focus:border-[#7c3aed]"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-[#131b2e] mb-1">Higienização / Intervalo (minutos)</label>
+                  <select
+                    value={intervalMinutes}
+                    onChange={(e) => setIntervalMinutes(e.target.value)}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-[#eaedff] text-sm focus:outline-none focus:border-[#7c3aed]"
+                  >
+                    <option value="0">Sem intervalo</option>
+                    <option value="5">5 minutos</option>
+                    <option value="10">10 minutos</option>
+                    <option value="15">15 minutos (Recomendado)</option>
+                    <option value="20">20 minutos</option>
+                    <option value="30">30 minutos</option>
+                    <option value="45">45 minutos</option>
+                    <option value="60">60 minutos</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-[#131b2e] mb-1">Antecedência Mínima para Agendar</label>
+                  <select
+                    value={minAdvanceHours}
+                    onChange={(e) => setMinAdvanceHours(e.target.value)}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-[#eaedff] text-sm focus:outline-none focus:border-[#7c3aed]"
+                  >
+                    <option value="0">Imediato (Sem antecedência)</option>
+                    <option value="1">1 hora antes</option>
+                    <option value="2">2 horas antes</option>
+                    <option value="3">3 horas antes</option>
+                    <option value="4">4 horas antes</option>
+                    <option value="6">6 horas antes</option>
+                    <option value="12">12 horas antes</option>
+                    <option value="24">24 horas antes</option>
+                    <option value="48">48 horas antes</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="p-4 rounded-xl bg-[#f8f9fa] border border-[#eaedff] space-y-2">
+                <h4 className="text-xs font-bold text-[#131b2e]">Dias de Atendimento na Semana (Clique para ativar/desativar)</h4>
+                <div className="flex flex-wrap gap-2 pt-1">
+                  {ALL_WEEK_DAYS.map((day) => {
+                    const isActive = workDays.includes(day);
+                    return (
+                      <button
+                        key={day}
+                        type="button"
+                        onClick={() => toggleWorkDay(day)}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-bold border flex items-center gap-1 transition-all cursor-pointer ${
+                          isActive
+                            ? 'bg-[#f2f3ff] text-[#7c3aed] border-purple-200 shadow-xs'
+                            : 'bg-gray-100 text-gray-400 border-gray-200 hover:bg-gray-200'
+                        }`}
+                      >
+                        <span className="material-symbols-outlined text-[1rem]">
+                          {isActive ? 'check' : 'close'}
+                        </span>
+                        {day} {!isActive && '(Fechado)'}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </>
+          ) : (
+            <div className="space-y-5">
+              <div className="flex items-center justify-between p-4 rounded-xl bg-purple-50/70 border border-purple-200">
+                <div>
+                  <p className="text-sm font-bold text-[#131b2e]">
+                    Usar agenda personalizada para {professionals.find((p) => p.id === agendaScope)?.name}
+                  </p>
+                  <p className="text-xs text-[#4a4455]">
+                    Quando desativado, este profissional segue automaticamente os dias e horários padrão da unidade.
+                  </p>
+                </div>
+                <label className="relative inline-flex items-center cursor-pointer shrink-0">
+                  <input
+                    type="checkbox"
+                    checked={profUseCustomSchedule}
+                    onChange={(e) => setProfUseCustomSchedule(e.target.checked)}
+                    className="sr-only peer"
+                  />
+                  <div className="w-11 h-6 bg-gray-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-[#7c3aed]"></div>
+                </label>
+              </div>
+
+              {profUseCustomSchedule && (
+                <>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                    <div>
+                      <label className="block text-xs font-bold text-[#131b2e] mb-1">Abertura do Profissional</label>
+                      <input
+                        type="time"
+                        value={profOpenTime}
+                        onChange={(e) => setProfOpenTime(e.target.value)}
+                        className="w-full px-3.5 py-2.5 rounded-xl border border-[#eaedff] text-sm focus:outline-none focus:border-[#7c3aed]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-[#131b2e] mb-1">Fechamento do Profissional</label>
+                      <input
+                        type="time"
+                        value={profCloseTime}
+                        onChange={(e) => setProfCloseTime(e.target.value)}
+                        className="w-full px-3.5 py-2.5 rounded-xl border border-[#eaedff] text-sm focus:outline-none focus:border-[#7c3aed]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-[#131b2e] mb-1">Intervalo entre consultas</label>
+                      <select
+                        value={profIntervalMinutes}
+                        onChange={(e) => setProfIntervalMinutes(e.target.value)}
+                        className="w-full px-3.5 py-2.5 rounded-xl border border-[#eaedff] text-sm focus:outline-none focus:border-[#7c3aed]"
+                      >
+                        <option value="0">Sem intervalo</option>
+                        <option value="10">10 minutos</option>
+                        <option value="15">15 minutos</option>
+                        <option value="20">20 minutos</option>
+                        <option value="30">30 minutos</option>
+                        <option value="45">45 minutos</option>
+                        <option value="60">60 minutos</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-[#131b2e] mb-1">Início do Almoço / Pausa</label>
+                      <input
+                        type="time"
+                        value={profLunchStart}
+                        onChange={(e) => setProfLunchStart(e.target.value)}
+                        className="w-full px-3.5 py-2.5 rounded-xl border border-[#eaedff] text-sm focus:outline-none focus:border-[#7c3aed]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-[#131b2e] mb-1">Fim do Almoço / Pausa</label>
+                      <input
+                        type="time"
+                        value={profLunchEnd}
+                        onChange={(e) => setProfLunchEnd(e.target.value)}
+                        className="w-full px-3.5 py-2.5 rounded-xl border border-[#eaedff] text-sm focus:outline-none focus:border-[#7c3aed]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-[#131b2e] mb-1">Antecedência Mínima</label>
+                      <select
+                        value={profMinAdvanceHours}
+                        onChange={(e) => setProfMinAdvanceHours(e.target.value)}
+                        className="w-full px-3.5 py-2.5 rounded-xl border border-[#eaedff] text-sm focus:outline-none focus:border-[#7c3aed]"
+                      >
+                        <option value="0">Imediato</option>
+                        <option value="1">1 hora antes</option>
+                        <option value="2">2 horas antes</option>
+                        <option value="4">4 horas antes</option>
+                        <option value="12">12 horas antes</option>
+                        <option value="24">24 horas antes</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div className="p-4 rounded-xl bg-[#f8f9fa] border border-[#eaedff] space-y-2">
+                    <h4 className="text-xs font-bold text-[#131b2e]">Dias de Atendimento deste Profissional</h4>
+                    <div className="flex flex-wrap gap-2 pt-1">
+                      {ALL_WEEK_DAYS.map((day) => {
+                        const isActive = profWorkDays.includes(day);
+                        return (
+                          <button
+                            key={day}
+                            type="button"
+                            onClick={() =>
+                              setProfWorkDays((prev) =>
+                                prev.includes(day) ? prev.filter((d) => d !== day) : [...prev, day]
+                              )
+                            }
+                            className={`px-3 py-1.5 rounded-lg text-xs font-bold border flex items-center gap-1 transition-all cursor-pointer ${
+                              isActive
+                                ? 'bg-[#f2f3ff] text-[#7c3aed] border-purple-200 shadow-xs'
+                                : 'bg-gray-100 text-gray-400 border-gray-200 hover:bg-gray-200'
+                            }`}
+                          >
+                            <span className="material-symbols-outlined text-[1rem]">
+                              {isActive ? 'check' : 'close'}
+                            </span>
+                            {day} {!isActive && '(Folga)'}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </>
+              )}
+            </div>
+          )}
 
           <div className="pt-4 border-t border-[#eaedff] flex justify-end">
             <button
@@ -977,82 +1303,258 @@ export const ConfiguracoesView: React.FC<ConfiguracoesViewProps> = ({ onTriggerT
       )}
 
       {/* ======================================================== */}
-      {/* ABA 4: PIX & INTEGRAÇÕES                                 */}
+      {/* ABA 4: PIX & INTEGRAÇÕES (UNIDADE OU POR PROFISSIONAL)   */}
       {/* ======================================================== */}
       {activeTab === 'integracoes' && (
         <form onSubmit={handleSaveIntegrations} className="w-full bg-white rounded-2xl border border-[#eaedff] p-6 shadow-sm space-y-6">
           <div>
             <h3 className="text-base font-bold text-[#131b2e]">Meios de Pagamento & Conexões</h3>
-            <p className="text-xs text-[#7b7487]">Configuração do Pix Oficial e blindagem de no-shows.</p>
+            <p className="text-xs text-[#7b7487]">
+              Configure o Pix principal da unidade ou defina chave Pix e percentual de sinal exclusivos por profissional.
+            </p>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-            <div>
-              <label className="block text-xs font-bold text-[#131b2e] mb-1">Chave Pix Principal da Unidade</label>
-              <input
-                type="text"
-                value={pixKey}
-                onChange={(e) => setPixKey(e.target.value)}
-                placeholder="pix@suaempresa.com.br ou CNPJ / Telefone"
-                className="w-full px-3.5 py-2.5 rounded-xl border border-[#eaedff] text-sm font-mono focus:outline-none focus:border-[#7c3aed]"
-              />
-            </div>
+          {/* Seletor: PIX Padrão da Unidade vs Profissionais */}
+          <div className="p-3 rounded-xl bg-[#f8f9ff] border border-[#eaedff] space-y-2">
+            <span className="text-[11px] font-bold uppercase tracking-wider text-[#630ed4] block">
+              Configurar PIX e sinal para:
+            </span>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => setPixScope('unit')}
+                className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer flex items-center gap-1.5 ${
+                  pixScope === 'unit'
+                    ? 'bg-[#7c3aed] text-white border-[#7c3aed] shadow-xs'
+                    : 'bg-white text-[#131b2e] border-[#eaedff] hover:border-[#7c3aed]'
+                }`}
+              >
+                <span className="material-symbols-outlined text-sm">storefront</span>
+                Padrão da Unidade
+              </button>
 
-            <div>
-              <label className="block text-xs font-bold text-[#131b2e] mb-1">
-                Sinal de Reserva (% sobre o valor do serviço)
-              </label>
-              <div className="relative flex items-center">
-                <input
-                  type="number"
-                  value={signalPercentage}
-                  onChange={(e) => setSignalPercentage(Math.min(100, Math.max(0, Number(e.target.value))))}
-                  min="1"
-                  max="100"
-                  step="1"
-                  className="w-full pl-3.5 pr-10 py-2.5 rounded-xl border border-[#eaedff] text-sm font-bold text-[#7c3aed] focus:outline-none focus:border-[#7c3aed]"
-                />
-                <span className="absolute right-3.5 text-sm font-extrabold text-[#7b7487]">%</span>
-              </div>
-              <div className="flex items-center justify-between gap-2 mt-2 flex-wrap">
-                <div className="flex items-center gap-1.5">
-                  {[20, 30, 50, 100].map((pct) => (
-                    <button
-                      key={pct}
-                      type="button"
-                      onClick={() => setSignalPercentage(pct)}
-                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-colors cursor-pointer ${
-                        signalPercentage === pct
-                          ? 'bg-[#7c3aed] text-white border-[#7c3aed]'
-                          : 'bg-[#f8f9fa] text-[#4a4455] border-[#eaedff] hover:border-[#7c3aed]'
-                      }`}
-                    >
-                      {pct}%
-                    </button>
-                  ))}
+              {professionals.map((prof) => {
+                const hasCustomPix = Boolean(
+                  activeTenant.settings?.professionalPixSettings?.[prof.id]?.useCustomPix
+                );
+                return (
+                  <button
+                    key={prof.id}
+                    type="button"
+                    onClick={() => setPixScope(prof.id)}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer flex items-center gap-1.5 ${
+                      pixScope === prof.id
+                        ? 'bg-[#7c3aed] text-white border-[#7c3aed] shadow-xs'
+                        : 'bg-white text-[#131b2e] border-[#eaedff] hover:border-[#7c3aed]'
+                    }`}
+                  >
+                    <span>{prof.name}</span>
+                    {hasCustomPix && (
+                      <span
+                        className={`text-[10px] px-1.5 py-0.2 rounded-full font-bold ${
+                          pixScope === prof.id
+                            ? 'bg-white/20 text-white'
+                            : 'bg-emerald-100 text-emerald-700'
+                        }`}
+                      >
+                        PIX próprio
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {pixScope === 'unit' ? (
+            <>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+                <div>
+                  <label className="block text-xs font-bold text-[#131b2e] mb-1">Chave Pix Principal da Unidade</label>
+                  <input
+                    type="text"
+                    value={pixKey}
+                    onChange={(e) => setPixKey(e.target.value)}
+                    placeholder="pix@suaempresa.com.br ou CNPJ / Telefone"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-[#eaedff] text-sm font-mono focus:outline-none focus:border-[#7c3aed]"
+                  />
                 </div>
-                <span className="text-[11px] text-[#7b7487]">
-                  Ex.: em R$ 100,00 → sinal de <strong className="text-[#131b2e]">R$ {((100 * (Number(signalPercentage) || 0)) / 100).toFixed(2).replace('.', ',')}</strong>
-                </span>
-              </div>
-            </div>
-          </div>
 
-          <div className="flex items-center justify-between p-4 rounded-xl bg-[#f8f9fa] border border-[#eaedff]">
-            <div>
-              <p className="text-sm font-bold text-[#131b2e]">Exigir Sinal Pix no Agendamento Online</p>
-              <p className="text-xs text-[#7b7487]">O horário só é confirmado após a confirmação do sinal via Pix</p>
+                <div>
+                  <label className="block text-xs font-bold text-[#131b2e] mb-1">
+                    Sinal de Reserva (% sobre o valor do serviço)
+                  </label>
+                  <div className="relative flex items-center">
+                    <input
+                      type="number"
+                      value={signalPercentage}
+                      onChange={(e) => setSignalPercentage(Math.min(100, Math.max(0, Number(e.target.value))))}
+                      min="1"
+                      max="100"
+                      step="1"
+                      className="w-full pl-3.5 pr-10 py-2.5 rounded-xl border border-[#eaedff] text-sm font-bold text-[#7c3aed] focus:outline-none focus:border-[#7c3aed]"
+                    />
+                    <span className="absolute right-3.5 text-sm font-extrabold text-[#7b7487]">%</span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2 mt-2 flex-wrap">
+                    <div className="flex items-center gap-1.5">
+                      {[20, 30, 50, 100].map((pct) => (
+                        <button
+                          key={pct}
+                          type="button"
+                          onClick={() => setSignalPercentage(pct)}
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-colors cursor-pointer ${
+                            signalPercentage === pct
+                              ? 'bg-[#7c3aed] text-white border-[#7c3aed]'
+                              : 'bg-[#f8f9fa] text-[#4a4455] border-[#eaedff] hover:border-[#7c3aed]'
+                          }`}
+                        >
+                          {pct}%
+                        </button>
+                      ))}
+                    </div>
+                    <span className="text-[11px] text-[#7b7487]">
+                      Ex.: em R$ 100,00 → sinal de <strong className="text-[#131b2e]">R$ {((100 * (Number(signalPercentage) || 0)) / 100).toFixed(2).replace('.', ',')}</strong>
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between p-4 rounded-xl bg-[#f8f9fa] border border-[#eaedff]">
+                <div>
+                  <p className="text-sm font-bold text-[#131b2e]">Exigir Sinal Pix no Agendamento Online</p>
+                  <p className="text-xs text-[#7b7487]">O horário só é confirmado após a confirmação do sinal via Pix</p>
+                </div>
+                <label className="relative inline-flex items-center cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={requireSignal}
+                    onChange={(e) => setRequireSignal(e.target.checked)}
+                    className="sr-only peer"
+                  />
+                  <div className="w-11 h-6 bg-gray-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-[#7c3aed]"></div>
+                </label>
+              </div>
+            </>
+          ) : (
+            <div className="space-y-5">
+              <div className="flex items-center justify-between p-4 rounded-xl bg-purple-50/70 border border-purple-200">
+                <div>
+                  <p className="text-sm font-bold text-[#131b2e]">
+                    Usar chave PIX e sinal próprios para {professionals.find((p) => p.id === pixScope)?.name}
+                  </p>
+                  <p className="text-xs text-[#4a4455]">
+                    Quando ativado, os agendamentos online com este profissional gerarão o QR Code usando a chave Pix dele.
+                  </p>
+                </div>
+                <label className="relative inline-flex items-center cursor-pointer shrink-0">
+                  <input
+                    type="checkbox"
+                    checked={profUseCustomPix}
+                    onChange={(e) => setProfUseCustomPix(e.target.checked)}
+                    className="sr-only peer"
+                  />
+                  <div className="w-11 h-6 bg-gray-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-[#7c3aed]"></div>
+                </label>
+              </div>
+
+              {profUseCustomPix && (
+                <>
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                    <div>
+                      <label className="block text-xs font-bold text-[#131b2e] mb-1">Tipo da Chave Pix</label>
+                      <select
+                        value={profPixKeyType}
+                        onChange={(e) => setProfPixKeyType(e.target.value as any)}
+                        className="w-full px-3.5 py-2.5 rounded-xl border border-[#eaedff] text-sm focus:outline-none focus:border-[#7c3aed] bg-white"
+                      >
+                        <option value="telefone">Telefone</option>
+                        <option value="cpf">CPF</option>
+                        <option value="cnpj">CNPJ</option>
+                        <option value="email">E-mail</option>
+                        <option value="aleatoria">Chave Aleatória</option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-[#131b2e] mb-1">Chave Pix do Profissional *</label>
+                      <input
+                        type="text"
+                        required={profUseCustomPix}
+                        value={profPixKey}
+                        onChange={(e) => setProfPixKey(e.target.value)}
+                        placeholder="Informe a chave Pix deste profissional"
+                        className="w-full px-3.5 py-2.5 rounded-xl border border-[#eaedff] text-sm font-mono focus:outline-none focus:border-[#7c3aed]"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-[#131b2e] mb-1">Nome do Titular (Recebedor)</label>
+                      <input
+                        type="text"
+                        value={profPixMerchantName}
+                        onChange={(e) => setProfPixMerchantName(e.target.value)}
+                        placeholder="Nome exibido no QR Code Pix"
+                        className="w-full px-3.5 py-2.5 rounded-xl border border-[#eaedff] text-sm focus:outline-none focus:border-[#7c3aed]"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-5 items-center">
+                    <div className="flex items-center justify-between p-4 rounded-xl bg-[#f8f9fa] border border-[#eaedff]">
+                      <div>
+                        <p className="text-sm font-bold text-[#131b2e]">Exigir Sinal Pix para este profissional</p>
+                        <p className="text-xs text-[#7b7487]">Aplica-se no agendamento online ao selecionar este especialista</p>
+                      </div>
+                      <label className="relative inline-flex items-center cursor-pointer shrink-0">
+                        <input
+                          type="checkbox"
+                          checked={profRequireSignal}
+                          onChange={(e) => setProfRequireSignal(e.target.checked)}
+                          className="sr-only peer"
+                        />
+                        <div className="w-11 h-6 bg-gray-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-[#7c3aed]"></div>
+                      </label>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-[#131b2e] mb-1">
+                        Sinal de Reserva (% sobre o valor do serviço)
+                      </label>
+                      <div className="relative flex items-center">
+                        <input
+                          type="number"
+                          value={profSignalPercentage}
+                          onChange={(e) => setProfSignalPercentage(Math.min(100, Math.max(0, Number(e.target.value))))}
+                          min="1"
+                          max="100"
+                          step="1"
+                          className="w-full pl-3.5 pr-10 py-2.5 rounded-xl border border-[#eaedff] text-sm font-bold text-[#7c3aed] focus:outline-none focus:border-[#7c3aed]"
+                        />
+                        <span className="absolute right-3.5 text-sm font-extrabold text-[#7b7487]">%</span>
+                      </div>
+                      <div className="flex items-center gap-1.5 mt-2">
+                        {[20, 30, 50, 100].map((pct) => (
+                          <button
+                            key={pct}
+                            type="button"
+                            onClick={() => setProfSignalPercentage(pct)}
+                            className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-colors cursor-pointer ${
+                              profSignalPercentage === pct
+                                ? 'bg-[#7c3aed] text-white border-[#7c3aed]'
+                                : 'bg-[#f8f9fa] text-[#4a4455] border-[#eaedff] hover:border-[#7c3aed]'
+                            }`}
+                          >
+                            {pct}%
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                </>
+              )}
             </div>
-            <label className="relative inline-flex items-center cursor-pointer">
-              <input
-                type="checkbox"
-                checked={requireSignal}
-                onChange={(e) => setRequireSignal(e.target.checked)}
-                className="sr-only peer"
-              />
-              <div className="w-11 h-6 bg-gray-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-[#7c3aed]"></div>
-            </label>
-          </div>
+          )}
 
           <div className="p-3.5 rounded-xl bg-purple-50/70 border border-purple-200 text-xs text-purple-900 flex items-center justify-between gap-3">
             <div className="flex items-center gap-2">

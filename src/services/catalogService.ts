@@ -33,6 +33,13 @@ function mapDbProfessional(row: any): Professional {
     capacityPercent: 0,
     colorClass: row.color_class || 'bg-purple-600',
     photo: row.photo_url || undefined,
+    phone: row.phone || undefined,
+    email: row.email || undefined,
+    registrationNumber: row.registration_number || undefined,
+    specialties: Array.isArray(row.specialties) ? row.specialties : [],
+    address: row.address || undefined,
+    instagram: row.instagram || undefined,
+    bio: row.bio || undefined,
   };
 }
 
@@ -170,14 +177,28 @@ export async function fetchProfessionalsFromSupabase(tenantId?: string, _tenantS
   return (data || []).map(mapDbProfessional);
 }
 
+export interface ProfessionalWriteInput {
+  name: string;
+  role: string;
+  phone?: string;
+  email?: string;
+  registrationNumber?: string;
+  specialties?: string[];
+  address?: string;
+  instagram?: string;
+  bio?: string;
+  colorClass?: string;
+  photo?: string;
+}
+
 /**
  * Cadastra um profissional real no Supabase.
  */
 export async function createProfessionalInSupabase(
   tenantId: string,
-  prof: { name: string; role: string; phone?: string; email?: string; colorClass?: string; photo?: string }
+  prof: ProfessionalWriteInput
 ): Promise<Professional> {
-  const payload = {
+  const basePayload = {
     tenant_id: tenantId,
     name: prof.name.trim(),
     role: prof.role?.trim() || 'Especialista',
@@ -188,11 +209,32 @@ export async function createProfessionalInSupabase(
     is_active: true,
   };
 
-  const { data, error } = await supabase
+  const extendedPayload = {
+    ...basePayload,
+    registration_number: prof.registrationNumber?.trim() || null,
+    specialties: Array.isArray(prof.specialties)
+      ? prof.specialties.map((s) => s.trim()).filter(Boolean)
+      : [],
+    address: prof.address?.trim() || null,
+    instagram: prof.instagram?.trim() || null,
+    bio: prof.bio?.trim() || null,
+  };
+
+  let { data, error } = await supabase
     .from('professionals')
-    .insert(payload)
+    .insert(extendedPayload)
     .select()
     .single();
+
+  if (error && (error.code === '42703' || error.message?.includes('does not exist'))) {
+    const fallback = await supabase
+      .from('professionals')
+      .insert(basePayload)
+      .select()
+      .single();
+    data = fallback.data;
+    error = fallback.error;
+  }
 
   if (error || !data) {
     console.error('Erro ao cadastrar profissional no Supabase:', error);
@@ -207,26 +249,56 @@ export async function createProfessionalInSupabase(
  */
 export async function updateProfessionalInSupabase(
   id: string,
-  prof: { name?: string; role?: string; phone?: string; email?: string; colorClass?: string; photo?: string },
+  prof: Partial<ProfessionalWriteInput>,
   _tenantId?: string
 ): Promise<Professional> {
-  const payload: Database['public']['Tables']['professionals']['Update'] = {
+  const basePayload: Database['public']['Tables']['professionals']['Update'] = {
     updated_at: new Date().toISOString(),
   };
 
-  if (prof.name !== undefined) payload.name = prof.name.trim();
-  if (prof.role !== undefined) payload.role = prof.role.trim();
-  if (prof.phone !== undefined) payload.phone = prof.phone.trim() || null;
-  if (prof.email !== undefined) payload.email = prof.email.trim() || null;
-  if (prof.colorClass !== undefined) payload.color_class = prof.colorClass;
-  if (prof.photo !== undefined) payload.photo_url = prof.photo || null;
+  if (prof.name !== undefined) basePayload.name = prof.name.trim();
+  if (prof.role !== undefined) basePayload.role = prof.role.trim();
+  if (prof.phone !== undefined) basePayload.phone = prof.phone.trim() || null;
+  if (prof.email !== undefined) basePayload.email = prof.email.trim() || null;
+  if (prof.colorClass !== undefined) basePayload.color_class = prof.colorClass;
+  if (prof.photo !== undefined) basePayload.photo_url = prof.photo || null;
 
-  const { data, error } = await supabase
+  const extendedPayload: Database['public']['Tables']['professionals']['Update'] = {
+    ...basePayload,
+  };
+  if (prof.registrationNumber !== undefined) {
+    extendedPayload.registration_number = prof.registrationNumber.trim() || null;
+  }
+  if (prof.specialties !== undefined) {
+    extendedPayload.specialties = prof.specialties.map((s) => s.trim()).filter(Boolean);
+  }
+  if (prof.address !== undefined) {
+    extendedPayload.address = prof.address.trim() || null;
+  }
+  if (prof.instagram !== undefined) {
+    extendedPayload.instagram = prof.instagram.trim() || null;
+  }
+  if (prof.bio !== undefined) {
+    extendedPayload.bio = prof.bio.trim() || null;
+  }
+
+  let { data, error } = await supabase
     .from('professionals')
-    .update(payload)
+    .update(extendedPayload)
     .eq('id', id)
     .select()
     .single();
+
+  if (error && (error.code === '42703' || error.message?.includes('does not exist'))) {
+    const fallback = await supabase
+      .from('professionals')
+      .update(basePayload)
+      .eq('id', id)
+      .select()
+      .single();
+    data = fallback.data;
+    error = fallback.error;
+  }
 
   if (error || !data) {
     console.error('Erro ao atualizar profissional no Supabase:', error);

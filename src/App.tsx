@@ -24,6 +24,7 @@ import {
   createProfessionalInSupabase,
   updateProfessionalInSupabase,
   deleteProfessionalInSupabase,
+  ProfessionalWriteInput,
 } from './services/catalogService';
 import { fetchTenantBySlugFromSupabase } from './services/tenantService';
 import { sendZapiTextMessage } from './services/zapiService';
@@ -447,13 +448,13 @@ function MainLayout({ screen = 'visao-geral', onNavigate }: MainLayoutProps) {
     }
   };
 
-  const handleAddProfessional = async (prof: { name: string; role: string; phone?: string; email?: string; colorClass?: string; photo?: string }) => {
+  const handleAddProfessional = async (prof: ProfessionalWriteInput) => {
     if (!activeTenant?.id) return;
     const created = await createProfessionalInSupabase(activeTenant.id, prof);
     setProfessionals((prev) => [...prev, created]);
   };
 
-  const handleUpdateProfessional = async (id: string, prof: { name?: string; role?: string; phone?: string; email?: string; colorClass?: string; photo?: string }) => {
+  const handleUpdateProfessional = async (id: string, prof: Partial<ProfessionalWriteInput>) => {
     const updated = await updateProfessionalInSupabase(id, prof, activeTenant?.id);
     setProfessionals((prev) => prev.map((p) => (p.id === id ? updated : p)));
   };

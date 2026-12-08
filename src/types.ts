@@ -109,12 +109,22 @@ export interface TenantSettings {
   };
   pixKey?: string;
   professionalSchedules?: Record<string, {
+    useCustomSchedule?: boolean;
     workDays?: string[];
     open?: string;
     close?: string;
     lunchStart?: string;
     lunchEnd?: string;
     intervalMinutes?: number;
+    minAdvanceHours?: number;
+  }>;
+  professionalPixSettings?: Record<string, {
+    useCustomPix?: boolean;
+    pixKey?: string;
+    pixKeyType?: 'cpf' | 'cnpj' | 'email' | 'telefone' | 'aleatoria';
+    merchantName?: string;
+    allowSignalBooking?: boolean;
+    depositPercentage?: number;
   }>;
   loyaltyConfig?: FidelidadeConfig;
   loyaltyAdjustments?: Record<string, { cashbackDelta: number; pointsDelta: number; redeemedDelta: number; earnedDelta: number }>;
@@ -190,6 +200,13 @@ export interface Professional {
   capacityPercent: number;
   colorClass: string;
   photo?: string;
+  phone?: string;
+  email?: string;
+  registrationNumber?: string;
+  specialties?: string[];
+  address?: string;
+  instagram?: string;
+  bio?: string;
 }
 
 export interface Client {
