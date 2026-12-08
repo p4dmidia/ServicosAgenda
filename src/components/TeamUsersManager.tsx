@@ -58,11 +58,13 @@ export const TeamUsersManager: React.FC<TeamUsersManagerProps> = ({
   const [isLoading, setIsLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
 
-  // Filters
+  // Filters & Pagination
   const [search, setSearch] = useState('');
   const [filterTenantId, setFilterTenantId] = useState<string>('todos');
   const [filterRole, setFilterRole] = useState<string>('todos');
   const [filterStatus, setFilterStatus] = useState<'todos' | 'ativos' | 'inativos'>('todos');
+  const [currentPage, setCurrentPage] = useState(1);
+  const [itemsPerPage, setItemsPerPage] = useState(10);
 
   // Create / Edit Modal
   const [isFormOpen, setIsFormOpen] = useState(false);
@@ -325,6 +327,17 @@ export const TeamUsersManager: React.FC<TeamUsersManagerProps> = ({
     });
   }, [members, search, filterTenantId, filterRole, filterStatus, isSuperAdminMode]);
 
+  const totalPages = Math.max(1, Math.ceil(filteredMembers.length / itemsPerPage));
+  const safePage = Math.min(currentPage, totalPages);
+  const paginatedMembers = filteredMembers.slice(
+    (safePage - 1) * itemsPerPage,
+    safePage * itemsPerPage
+  );
+
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [search, filterTenantId, filterRole, filterStatus, itemsPerPage]);
+
   const activeCount = members.filter((m) => m.isActive).length;
   const staffCount = members.filter((m) => m.role !== 'owner').length;
 
@@ -512,7 +525,7 @@ export const TeamUsersManager: React.FC<TeamUsersManagerProps> = ({
                 </tr>
               </thead>
               <tbody className={`divide-y text-xs ${isDark ? 'divide-slate-800' : 'divide-[#eaedff]'}`}>
-                {filteredMembers.map((member) => {
+                {paginatedMembers.map((member) => {
                   const isOwner = member.role === 'owner';
                   const canEditThisRow = isSuperAdminMode || !isOwner;
                   const screensCount = isOwner
@@ -651,6 +664,68 @@ export const TeamUsersManager: React.FC<TeamUsersManagerProps> = ({
                 })}
               </tbody>
             </table>
+
+            {/* Paginação de Usuários */}
+            <div
+              className={`px-4 py-3 border-t flex flex-col sm:flex-row items-center justify-between gap-3 text-xs ${
+                isDark
+                  ? 'bg-slate-950/50 border-slate-800 text-slate-400'
+                  : 'bg-[#f8f9ff] border-[#eaedff] text-[#4a4455]'
+              }`}
+            >
+              <div className="flex items-center gap-3">
+                <span>
+                  Mostrando{' '}
+                  <strong className={isDark ? 'text-white' : 'text-[#131b2e]'}>
+                    {(safePage - 1) * itemsPerPage + 1}–{Math.min(safePage * itemsPerPage, filteredMembers.length)}
+                  </strong>{' '}
+                  de <strong className={isDark ? 'text-white' : 'text-[#131b2e]'}>{filteredMembers.length}</strong> usuários
+                </span>
+                <select
+                  value={itemsPerPage}
+                  onChange={(e) => setItemsPerPage(Number(e.target.value))}
+                  className={`px-2 py-1 rounded-lg border text-xs cursor-pointer ${
+                    isDark
+                      ? 'bg-slate-800 border-slate-700 text-slate-200'
+                      : 'bg-white border-[#cbd5e1] text-[#131b2e]'
+                  }`}
+                >
+                  <option value={10}>10 / página</option>
+                  <option value={25}>25 / página</option>
+                  <option value={50}>50 / página</option>
+                </select>
+              </div>
+
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={safePage <= 1}
+                  onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                  className={`px-3 py-1.5 rounded-lg font-semibold disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer ${
+                    isDark
+                      ? 'bg-slate-800 hover:bg-slate-700 text-slate-200'
+                      : 'bg-white border border-[#cbd5e1] hover:bg-slate-50 text-[#131b2e]'
+                  }`}
+                >
+                  Anterior
+                </button>
+                <span className={`px-2.5 font-bold ${isDark ? 'text-white' : 'text-[#131b2e]'}`}>
+                  Página {safePage} de {totalPages}
+                </span>
+                <button
+                  type="button"
+                  disabled={safePage >= totalPages}
+                  onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                  className={`px-3 py-1.5 rounded-lg font-semibold disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer ${
+                    isDark
+                      ? 'bg-slate-800 hover:bg-slate-700 text-slate-200'
+                      : 'bg-white border border-[#cbd5e1] hover:bg-slate-50 text-[#131b2e]'
+                  }`}
+                >
+                  Próxima
+                </button>
+              </div>
+            </div>
           </div>
         )}
       </div>

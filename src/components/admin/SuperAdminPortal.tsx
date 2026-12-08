@@ -50,6 +50,12 @@ export const SuperAdminPortal: React.FC = () => {
   const [tenantPage, setTenantPage] = useState(1);
   const [tenantsPerPage, setTenantsPerPage] = useState(10);
   const [invoiceStatusFilter, setInvoiceStatusFilter] = useState<'todos' | 'pending' | 'paid' | 'canceled'>('todos');
+  const [invoicePage, setInvoicePage] = useState(1);
+  const [invoicesPerPage, setInvoicesPerPage] = useState(10);
+  const [ticketPage, setTicketPage] = useState(1);
+  const [ticketsPerPage, setTicketsPerPage] = useState(10);
+  const [auditPage, setAuditPage] = useState(1);
+  const [auditsPerPage, setAuditsPerPage] = useState(10);
 
   // Plan / Trial Edit Modal
   const [billingTenant, setBillingTenant] = useState<Tenant | null>(null);
@@ -162,6 +168,28 @@ export const SuperAdminPortal: React.FC = () => {
     ticketStatusFilter === 'todos' ? true : t.status === ticketStatusFilter
   );
 
+  const totalTicketPages = Math.max(1, Math.ceil(filteredSupportTickets.length / ticketsPerPage));
+  const safeTicketPage = Math.min(ticketPage, totalTicketPages);
+  const paginatedSupportTickets = filteredSupportTickets.slice(
+    (safeTicketPage - 1) * ticketsPerPage,
+    safeTicketPage * ticketsPerPage
+  );
+
+  useEffect(() => {
+    setTicketPage(1);
+  }, [ticketStatusFilter, ticketsPerPage]);
+
+  const totalAuditPages = Math.max(1, Math.ceil(auditLogs.length / auditsPerPage));
+  const safeAuditPage = Math.min(auditPage, totalAuditPages);
+  const paginatedAuditLogs = auditLogs.slice(
+    (safeAuditPage - 1) * auditsPerPage,
+    safeAuditPage * auditsPerPage
+  );
+
+  useEffect(() => {
+    setAuditPage(1);
+  }, [auditsPerPage]);
+
   const handleOpenBillingModal = (tenant: Tenant) => {
     setBillingTenant(tenant);
     setBillingForm({
@@ -248,6 +276,17 @@ export const SuperAdminPortal: React.FC = () => {
     if (invoiceStatusFilter === 'todos') return true;
     return i.status === invoiceStatusFilter;
   });
+
+  const totalInvoicePages = Math.max(1, Math.ceil(filteredInvoices.length / invoicesPerPage));
+  const safeInvoicePage = Math.min(invoicePage, totalInvoicePages);
+  const paginatedInvoices = filteredInvoices.slice(
+    (safeInvoicePage - 1) * invoicesPerPage,
+    safeInvoicePage * invoicesPerPage
+  );
+
+  useEffect(() => {
+    setInvoicePage(1);
+  }, [invoiceStatusFilter, invoicesPerPage]);
 
   const handleCreateTenant = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -853,7 +892,7 @@ export const SuperAdminPortal: React.FC = () => {
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-800">
-                        {filteredInvoices.map((inv) => {
+                        {paginatedInvoices.map((inv) => {
                           const tenant = tenantMap.get(inv.tenantId);
                           return (
                             <tr key={inv.id} className="hover:bg-slate-800/40">
@@ -917,6 +956,50 @@ export const SuperAdminPortal: React.FC = () => {
                         })}
                       </tbody>
                     </table>
+
+                    {/* Paginação de Faturamento */}
+                    <div className="px-4 py-3 bg-slate-900/50 border-t border-slate-800 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-400">
+                      <div className="flex items-center gap-3">
+                        <span>
+                          Mostrando{' '}
+                          <strong className="text-white">
+                            {(safeInvoicePage - 1) * invoicesPerPage + 1}–
+                            {Math.min(safeInvoicePage * invoicesPerPage, filteredInvoices.length)}
+                          </strong>{' '}
+                          de <strong className="text-white">{filteredInvoices.length}</strong> faturas
+                        </span>
+                        <select
+                          value={invoicesPerPage}
+                          onChange={(e) => setInvoicesPerPage(Number(e.target.value))}
+                          className="px-2 py-1 rounded-lg bg-slate-800 border border-slate-700 text-slate-200 text-xs cursor-pointer"
+                        >
+                          <option value={10}>10 / página</option>
+                          <option value={25}>25 / página</option>
+                          <option value={50}>50 / página</option>
+                        </select>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          disabled={safeInvoicePage <= 1}
+                          onClick={() => setInvoicePage((p) => Math.max(1, p - 1))}
+                          className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                        >
+                          Anterior
+                        </button>
+                        <span className="px-2.5 font-bold text-white">
+                          Página {safeInvoicePage} de {totalInvoicePages}
+                        </span>
+                        <button
+                          type="button"
+                          disabled={safeInvoicePage >= totalInvoicePages}
+                          onClick={() => setInvoicePage((p) => Math.min(totalInvoicePages, p + 1))}
+                          className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                        >
+                          Próxima
+                        </button>
+                      </div>
+                    </div>
                   </div>
                 )}
               </div>
@@ -967,7 +1050,7 @@ export const SuperAdminPortal: React.FC = () => {
                   </div>
                 ) : (
                   <div className="divide-y divide-slate-800">
-                    {filteredSupportTickets.map((ticket) => {
+                    {paginatedSupportTickets.map((ticket) => {
                       const tInfo = tenantMap.get(ticket.tenantId);
                       return (
                         <div key={ticket.id} className="p-5 flex flex-col md:flex-row md:items-center justify-between gap-4 hover:bg-slate-800/30">
@@ -1013,6 +1096,50 @@ export const SuperAdminPortal: React.FC = () => {
                         </div>
                       );
                     })}
+
+                    {/* Paginação de Chamados */}
+                    <div className="px-4 py-3 bg-slate-900/50 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-400">
+                      <div className="flex items-center gap-3">
+                        <span>
+                          Mostrando{' '}
+                          <strong className="text-white">
+                            {(safeTicketPage - 1) * ticketsPerPage + 1}–
+                            {Math.min(safeTicketPage * ticketsPerPage, filteredSupportTickets.length)}
+                          </strong>{' '}
+                          de <strong className="text-white">{filteredSupportTickets.length}</strong> chamados
+                        </span>
+                        <select
+                          value={ticketsPerPage}
+                          onChange={(e) => setTicketsPerPage(Number(e.target.value))}
+                          className="px-2 py-1 rounded-lg bg-slate-800 border border-slate-700 text-slate-200 text-xs cursor-pointer"
+                        >
+                          <option value={10}>10 / página</option>
+                          <option value={25}>25 / página</option>
+                          <option value={50}>50 / página</option>
+                        </select>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          disabled={safeTicketPage <= 1}
+                          onClick={() => setTicketPage((p) => Math.max(1, p - 1))}
+                          className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                        >
+                          Anterior
+                        </button>
+                        <span className="px-2.5 font-bold text-white">
+                          Página {safeTicketPage} de {totalTicketPages}
+                        </span>
+                        <button
+                          type="button"
+                          disabled={safeTicketPage >= totalTicketPages}
+                          onClick={() => setTicketPage((p) => Math.min(totalTicketPages, p + 1))}
+                          className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                        >
+                          Próxima
+                        </button>
+                      </div>
+                    </div>
                   </div>
                 )}
               </div>
@@ -1049,7 +1176,7 @@ export const SuperAdminPortal: React.FC = () => {
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-800">
-                        {auditLogs.map((log) => (
+                        {paginatedAuditLogs.map((log) => (
                           <tr key={log.id} className="hover:bg-slate-800/40">
                             <td className="py-3 px-4 text-slate-400 whitespace-nowrap">
                               {new Date(log.createdAt).toLocaleString('pt-BR')}
@@ -1070,6 +1197,50 @@ export const SuperAdminPortal: React.FC = () => {
                         ))}
                       </tbody>
                     </table>
+
+                    {/* Paginação de Auditoria */}
+                    <div className="px-4 py-3 bg-slate-900/50 border-t border-slate-800 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-400">
+                      <div className="flex items-center gap-3">
+                        <span>
+                          Mostrando{' '}
+                          <strong className="text-white">
+                            {(safeAuditPage - 1) * auditsPerPage + 1}–
+                            {Math.min(safeAuditPage * auditsPerPage, auditLogs.length)}
+                          </strong>{' '}
+                          de <strong className="text-white">{auditLogs.length}</strong> registros
+                        </span>
+                        <select
+                          value={auditsPerPage}
+                          onChange={(e) => setAuditsPerPage(Number(e.target.value))}
+                          className="px-2 py-1 rounded-lg bg-slate-800 border border-slate-700 text-slate-200 text-xs cursor-pointer"
+                        >
+                          <option value={10}>10 / página</option>
+                          <option value={25}>25 / página</option>
+                          <option value={50}>50 / página</option>
+                        </select>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          disabled={safeAuditPage <= 1}
+                          onClick={() => setAuditPage((p) => Math.max(1, p - 1))}
+                          className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                        >
+                          Anterior
+                        </button>
+                        <span className="px-2.5 font-bold text-white">
+                          Página {safeAuditPage} de {totalAuditPages}
+                        </span>
+                        <button
+                          type="button"
+                          disabled={safeAuditPage >= totalAuditPages}
+                          onClick={() => setAuditPage((p) => Math.min(totalAuditPages, p + 1))}
+                          className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                        >
+                          Próxima
+                        </button>
+                      </div>
+                    </div>
                   </div>
                 )}
               </div>
