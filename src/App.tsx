@@ -667,6 +667,7 @@ function MainLayout({ screen = 'visao-geral', onNavigate }: MainLayoutProps) {
               clients={clients}
               appointments={appointments}
               onTriggerToast={showToast}
+              onOpenUpgradeModal={() => setIsSaaSPlanModalOpen(true)}
               activeChatPhone={activeChat.phone}
               activeChatName={activeChat.name}
             />
@@ -675,6 +676,7 @@ function MainLayout({ screen = 'visao-geral', onNavigate }: MainLayoutProps) {
           {currentScreen === 'agente-ia' && (
             <ChatbotFlowView
               onTriggerToast={showToast}
+              onOpenUpgradeModal={() => setIsSaaSPlanModalOpen(true)}
             />
           )}
 

@@ -17,6 +17,7 @@ import {
 
 interface ChatbotFlowViewProps {
   onTriggerToast: (msg: string) => void;
+  onOpenUpgradeModal?: () => void;
 }
 
 interface SimulatorMessage {
@@ -129,8 +130,13 @@ const createDefaultFlow = (tenantName: string, slug: string): ChatbotFlowConfig 
 
 export const ChatbotFlowView: React.FC<ChatbotFlowViewProps> = ({
   onTriggerToast,
+  onOpenUpgradeModal,
 }) => {
   const { activeTenant, updateTenant } = useTenant();
+  const isBasicPlan =
+    activeTenant?.subscriptionStatus !== 'trial' &&
+    (activeTenant?.currentPlan === 'starter' ||
+      activeTenant?.plan?.toLowerCase() === 'bronze');
 
   // Load flow from Supabase (chatbot_flows / activeTenant.settings) — zero localStorage
   const [flowConfig, setFlowConfig] = useState<ChatbotFlowConfig>(() => {
@@ -784,12 +790,24 @@ export const ChatbotFlowView: React.FC<ChatbotFlowViewProps> = ({
 
           <button
             type="button"
-            onClick={() => setIsWebhookModalOpen(true)}
+            onClick={() => {
+              if (isBasicPlan && onOpenUpgradeModal) {
+                onOpenUpgradeModal();
+              } else {
+                setIsWebhookModalOpen(true);
+              }
+            }}
             className="px-3.5 py-2 rounded-xl bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 text-emerald-800 text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer shadow-2xs"
-            title="Conectar fluxo ao WhatsApp Real via Z-API"
+            title={
+              isBasicPlan
+                ? 'Disponível no Plano Pro — clique para ver planos'
+                : 'Conectar fluxo ao WhatsApp Real (Opcional)'
+            }
           >
-            <span className="material-symbols-outlined text-sm text-emerald-600">sync_alt</span>
-            Conectar WhatsApp Real
+            <span className="material-symbols-outlined text-sm text-emerald-600">
+              {isBasicPlan ? 'workspace_premium' : 'sync_alt'}
+            </span>
+            {isBasicPlan ? 'Conectar WhatsApp Real (Pro)' : 'Conectar WhatsApp Real'}
           </button>
 
           <button
@@ -825,6 +843,33 @@ export const ChatbotFlowView: React.FC<ChatbotFlowViewProps> = ({
             {isSaving ? 'Salvando...' : 'Salvar Fluxo'}
           </button>
         </div>
+      </div>
+
+      {/* Aviso claro: módulo opcional / simulador sempre disponível */}
+      <div className="px-4 py-3 rounded-2xl bg-sky-50 border border-sky-200 text-sky-950 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+        <div className="flex items-start sm:items-center gap-2">
+          <span className="material-symbols-outlined text-sky-600 text-base shrink-0">info</span>
+          <span>
+            {isBasicPlan ? (
+              <>
+                <strong>Recurso opcional do Plano Pro:</strong> você pode montar e testar o fluxo livremente no simulador ao lado. Para ativar o robô no WhatsApp real, faça upgrade ou continue usando o envio manual gratuito.
+              </>
+            ) : (
+              <>
+                <strong>Módulo 100% opcional:</strong> o sistema funciona normalmente sem ativar o robô. Monte e teste seu fluxo no simulador ao lado e conecte ao WhatsApp real apenas quando quiser automatizar o atendimento.
+              </>
+            )}
+          </span>
+        </div>
+        {isBasicPlan && onOpenUpgradeModal && (
+          <button
+            type="button"
+            onClick={onOpenUpgradeModal}
+            className="px-3 py-1.5 rounded-lg bg-[#7c3aed] hover:bg-[#630ed4] text-white text-[11px] font-bold shrink-0 cursor-pointer"
+          >
+            Ver Planos
+          </button>
+        )}
       </div>
 
       {/* Toolbar de Adição de Blocos (Add Nodes) */}

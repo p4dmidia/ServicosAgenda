@@ -22,6 +22,7 @@ interface WhatsAppViewProps {
   clients?: Client[];
   appointments?: Appointment[];
   onTriggerToast: (msg: string) => void;
+  onOpenUpgradeModal?: () => void;
   activeChatPhone?: string;
   activeChatName?: string;
 }
@@ -40,8 +41,13 @@ export const WhatsAppView: React.FC<WhatsAppViewProps> = ({
   clients = [],
   appointments = [],
   onTriggerToast,
+  onOpenUpgradeModal,
 }) => {
   const { activeTenant, updateTenant } = useTenant();
+  const isBasicPlan =
+    activeTenant?.subscriptionStatus !== 'trial' &&
+    (activeTenant?.currentPlan === 'starter' ||
+      activeTenant?.plan?.toLowerCase() === 'bronze');
   const defaultZapi = getDefaultZapiConfig();
   const [activeTab, setActiveTab] = useState<'automacoes' | 'logs' | 'transmissao' | 'config'>('automacoes');
   const [isConfigModalOpen, setIsConfigModalOpen] = useState(false);
@@ -705,15 +711,15 @@ export const WhatsAppView: React.FC<WhatsAppViewProps> = ({
               className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold ${
                 isWhatsAppConnected
                   ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
-                  : 'bg-amber-100 text-amber-900 border border-amber-300'
+                  : 'bg-sky-50 text-sky-800 border border-sky-200'
               }`}
             >
-              <span className={`w-2 h-2 rounded-full ${isWhatsAppConnected ? 'bg-emerald-500 animate-pulse' : 'bg-amber-500'}`} />
-              {isWhatsAppConnected ? 'WhatsApp Conectado' : 'Aguardando Conexão'}
+              <span className={`w-2 h-2 rounded-full ${isWhatsAppConnected ? 'bg-emerald-500 animate-pulse' : 'bg-sky-500'}`} />
+              {isWhatsAppConnected ? 'Automático Conectado' : 'Modo Manual Ativo (Grátis)'}
             </span>
           </div>
           <p className="text-sm text-[#4a4455]">
-            Disparos automáticos e robô inteligente operando exclusivamente pelo WhatsApp da <strong>{activeTenant.name}</strong>.
+            Envie mensagens manualmente com 1 clique sem custo ou ative a automação opcional pelo WhatsApp da <strong>{activeTenant.name}</strong>.
           </p>
         </div>
 
@@ -721,11 +727,19 @@ export const WhatsAppView: React.FC<WhatsAppViewProps> = ({
         <div className="flex flex-wrap items-center gap-2.5">
           <button
             type="button"
-            onClick={handleOpenQrModal}
+            onClick={() => {
+              if (isBasicPlan && onOpenUpgradeModal) {
+                onOpenUpgradeModal();
+              } else {
+                handleOpenQrModal();
+              }
+            }}
             className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-md shadow-emerald-600/20 transition-all cursor-pointer"
           >
-            <span className="material-symbols-outlined text-[1.125rem]">qr_code_scanner</span>
-            Conectar WhatsApp via QR Code
+            <span className="material-symbols-outlined text-[1.125rem]">
+              {isBasicPlan ? 'workspace_premium' : 'qr_code_scanner'}
+            </span>
+            <span>{isBasicPlan ? 'Ativar Automático (Plano Pro)' : 'Conectar WhatsApp via QR Code'}</span>
           </button>
 
           {isWhatsAppConnected && (
@@ -810,33 +824,54 @@ export const WhatsAppView: React.FC<WhatsAppViewProps> = ({
           </div>
         </div>
       ) : (
-        <div className="p-6 rounded-3xl bg-gradient-to-r from-purple-950 via-slate-900 to-indigo-950 text-white shadow-xl border border-purple-500/20 flex flex-col md:flex-row md:items-center justify-between gap-6">
-          <div className="flex items-center gap-4">
-            <div className="w-14 h-14 rounded-2xl bg-purple-500/20 border border-purple-400/40 text-purple-300 flex items-center justify-center font-bold text-3xl shrink-0 shadow-inner">
-              <span className="material-symbols-outlined text-3xl">qr_code_scanner</span>
-            </div>
-            <div>
-              <div className="flex items-center gap-2.5 flex-wrap">
-                <h3 className="font-extrabold text-lg text-white">Conecte o WhatsApp Oficial da sua Empresa</h3>
-                <span className="px-2.5 py-0.5 rounded-full bg-purple-400/20 text-purple-200 text-[10px] font-bold uppercase border border-purple-400/30">
-                  Modelo 1 • Instância Dedicada
-                </span>
+        <div className="space-y-3">
+          <div className="p-6 rounded-3xl bg-gradient-to-r from-purple-950 via-slate-900 to-indigo-950 text-white shadow-xl border border-purple-500/20 flex flex-col md:flex-row md:items-center justify-between gap-6">
+            <div className="flex items-center gap-4">
+              <div className="w-14 h-14 rounded-2xl bg-purple-500/20 border border-purple-400/40 text-purple-300 flex items-center justify-center font-bold text-3xl shrink-0 shadow-inner">
+                <span className="material-symbols-outlined text-3xl">qr_code_scanner</span>
               </div>
-              <p className="text-xs text-slate-300 mt-1 max-w-2xl leading-relaxed">
-                Cada empresa possui seu próprio robô e envia lembretes pelo WhatsApp comercial da sua equipe. Clique no botão ao lado para escanear o QR Code com o celular do seu estabelecimento. <strong>100% automático, sem precisar configurar tokens.</strong>
-              </p>
+              <div>
+                <div className="flex items-center gap-2.5 flex-wrap">
+                  <h3 className="font-extrabold text-lg text-white">Automação de WhatsApp (Opcional)</h3>
+                  <span className="px-2.5 py-0.5 rounded-full bg-purple-400/20 text-purple-200 text-[10px] font-bold uppercase border border-purple-400/30">
+                    {isBasicPlan ? 'Recurso Plano Pro' : 'Opcional • Instância Dedicada'}
+                  </span>
+                </div>
+                <p className="text-xs text-slate-300 mt-1 max-w-2xl leading-relaxed">
+                  {isBasicPlan
+                    ? 'No seu plano atual, você já pode enviar todas as confirmações e lembretes manualmente com 1 clique pelo WhatsApp Web sem custo. Faça upgrade para o Plano Pro quando quiser ativar disparos 100% automáticos e Chatbot 24h.'
+                    : 'Conectar o QR Code para disparos 100% automáticos é totalmente opcional. Se preferir não automatizar agora, o sistema continua funcionando normalmente com envio manual pelo WhatsApp Web sem custo adicional.'}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-3 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  if (isBasicPlan && onOpenUpgradeModal) {
+                    onOpenUpgradeModal();
+                  } else {
+                    handleOpenQrModal();
+                  }
+                }}
+                className="px-5 py-3 rounded-2xl bg-emerald-500 hover:bg-emerald-600 text-white font-extrabold text-xs shadow-lg shadow-emerald-500/25 transition-all cursor-pointer flex items-center gap-2"
+              >
+                <span className="material-symbols-outlined text-lg">
+                  {isBasicPlan ? 'workspace_premium' : 'qr_code_2'}
+                </span>
+                <span>{isBasicPlan ? 'Conhecer Plano Pro' : 'Conectar WhatsApp via QR Code'}</span>
+              </button>
             </div>
           </div>
 
-          <div className="flex items-center gap-3 shrink-0">
-            <button
-              type="button"
-              onClick={handleOpenQrModal}
-              className="px-5 py-3 rounded-2xl bg-emerald-500 hover:bg-emerald-600 text-white font-extrabold text-xs shadow-lg shadow-emerald-500/25 transition-all cursor-pointer flex items-center gap-2"
-            >
-              <span className="material-symbols-outlined text-lg">qr_code_2</span>
-              <span>Conectar WhatsApp via QR Code</span>
-            </button>
+          <div className="p-3.5 rounded-2xl bg-sky-50 border border-sky-200 text-sky-950 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div className="flex items-start sm:items-center gap-2.5">
+              <span className="material-symbols-outlined text-sky-600 text-lg shrink-0">info</span>
+              <span>
+                <strong>Modo Manual sempre liberado (R$ 0):</strong> você não é obrigado a conectar a API agora. Use os modelos abaixo e os botões de WhatsApp na <strong>Agenda</strong> e em <strong>Clientes</strong> para enviar mensagens prontas em 1 clique pelo seu WhatsApp Web/App.
+              </span>
+            </div>
           </div>
         </div>
       )}
