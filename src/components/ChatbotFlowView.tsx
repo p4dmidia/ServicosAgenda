@@ -147,6 +147,7 @@ export const ChatbotFlowView: React.FC<ChatbotFlowViewProps> = ({
   });
 
   const [isSaving, setIsSaving] = useState(false);
+  const [lastSavedFlow, setLastSavedFlow] = useState<ChatbotFlowConfig | null>(null);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [showSimulator, setShowSimulator] = useState<boolean>(true);
 
@@ -212,13 +213,16 @@ export const ChatbotFlowView: React.FC<ChatbotFlowViewProps> = ({
     fetchChatbotFlowFromSupabase(activeTenant.id)
       .then((dbFlow) => {
         if (cancelled) return;
+        let resolved: ChatbotFlowConfig;
         if (dbFlow && dbFlow.nodes.length > 0) {
-          setFlowConfig(dbFlow);
+          resolved = dbFlow;
         } else if (activeTenant.settings?.chatbotFlow?.nodes?.length) {
-          setFlowConfig(activeTenant.settings.chatbotFlow);
+          resolved = activeTenant.settings.chatbotFlow;
         } else {
-          setFlowConfig(createDefaultFlow(activeTenant.name || 'nossa empresa', activeTenant.slug || 'empresa'));
+          resolved = createDefaultFlow(activeTenant.name || 'nossa empresa', activeTenant.slug || 'empresa');
         }
+        setFlowConfig(resolved);
+        setLastSavedFlow(resolved);
       })
       .catch((err: any) => {
         if (cancelled) return;
@@ -236,9 +240,59 @@ export const ChatbotFlowView: React.FC<ChatbotFlowViewProps> = ({
     return flowConfig.nodes.find((n) => n.id === selectedNodeId) || null;
   }, [flowConfig.nodes, selectedNodeId]);
 
+  // Live Flow Validator (prevents broken/silent chatbot)
+  const flowValidationIssues = useMemo<string[]>(() => {
+    const issues: string[] = [];
+    const nodeIds = new Set(flowConfig.nodes.map((n) => n.id));
+    const triggers = flowConfig.nodes.filter((n) => n.type === 'trigger');
+
+    if (triggers.length === 0) {
+      issues.push('Falta um bloco de "Início da Conversa (Gatilho)" para ativar o robô.');
+    } else if (!triggers.some((t) => t.nextNodeId && nodeIds.has(t.nextNodeId))) {
+      issues.push('O bloco de Início (Gatilho) não está conectado a nenhuma mensagem seguinte.');
+    }
+
+    flowConfig.nodes.forEach((n) => {
+      if (n.buttons && n.buttons.length > 0) {
+        n.buttons.forEach((b) => {
+          if (!b.targetNodeId || !nodeIds.has(b.targetNodeId)) {
+            issues.push(`O botão "${b.label}" em "${n.title}" está sem bloco de destino conectado.`);
+          }
+        });
+      }
+    });
+
+    return issues;
+  }, [flowConfig.nodes]);
+
+  const hasUnsavedChanges = useMemo(() => {
+    if (!lastSavedFlow) return false;
+    return JSON.stringify(flowConfig) !== JSON.stringify(lastSavedFlow);
+  }, [flowConfig, lastSavedFlow]);
+
+  const handleDiscardChanges = () => {
+    if (!lastSavedFlow) return;
+    if (window.confirm('Descartar alterações não salvas e voltar para a última versão que estava salva?')) {
+      setFlowConfig(lastSavedFlow);
+      setSelectedNodeId(null);
+      handleFitToView(lastSavedFlow.nodes);
+      onTriggerToast('Alterações descartadas! Fluxo restaurado para a última versão salva.');
+    }
+  };
+
   // Save Flow directly in Supabase (chatbot_flows + tenants.settings.chatbotFlow)
   const handleSaveFlow = async () => {
     if (!activeTenant) return;
+
+    if (flowValidationIssues.length > 0) {
+      const proceed = window.confirm(
+        `Atenção! Encontramos ${flowValidationIssues.length} pendência(s) no fluxo:\n\n• ${flowValidationIssues
+          .slice(0, 3)
+          .join('\n• ')}\n\nDeseja salvar mesmo assim? (Recomendamos corrigir ou usar "Restaurar Padrão").`
+      );
+      if (!proceed) return;
+    }
+
     setIsSaving(true);
     try {
       const savedFlow = await upsertChatbotFlowInSupabase(activeTenant.id, flowConfig);
@@ -251,6 +305,7 @@ export const ChatbotFlowView: React.FC<ChatbotFlowViewProps> = ({
       });
 
       setFlowConfig(savedFlow);
+      setLastSavedFlow(savedFlow);
       onTriggerToast(`Fluxo do Chatbot para "${activeTenant.name}" salvo no banco de dados!`);
     } catch (err: any) {
       console.error(err);
@@ -260,14 +315,40 @@ export const ChatbotFlowView: React.FC<ChatbotFlowViewProps> = ({
     }
   };
 
-  // Reset to default generic flow
-  const handleResetToDefault = () => {
-    if (window.confirm('Deseja restaurar o fluxo de atendimento pré-definido? Suas alterações não salvas serão substituídas.')) {
-      const def = createDefaultFlow(activeTenant?.name || 'nossa empresa', activeTenant?.slug || 'empresa');
-      setFlowConfig(def);
-      setSelectedNodeId(null);
-      handleFitToView(def.nodes);
-      onTriggerToast('Modelo de fluxo pré-definido restaurado com sucesso!');
+  // Reset to default factory flow and save immediately in Supabase
+  const handleResetToDefault = async () => {
+    if (
+      !window.confirm(
+        'Deseja restaurar o fluxo para o Padrão de Fábrica? Isso devolve o robô completo e funcional original e salva automaticamente.'
+      )
+    ) {
+      return;
+    }
+    const def = createDefaultFlow(activeTenant?.name || 'nossa empresa', activeTenant?.slug || 'empresa');
+    setFlowConfig(def);
+    setSelectedNodeId(null);
+    handleFitToView(def.nodes);
+
+    if (activeTenant) {
+      setIsSaving(true);
+      try {
+        const savedFlow = await upsertChatbotFlowInSupabase(activeTenant.id, def);
+        await updateTenant(activeTenant.id, {
+          settings: {
+            ...activeTenant.settings,
+            chatbotFlow: savedFlow,
+          },
+        });
+        setFlowConfig(savedFlow);
+        setLastSavedFlow(savedFlow);
+        onTriggerToast('Padrão de fábrica restaurado e salvo no banco com sucesso!');
+      } catch (err: any) {
+        onTriggerToast(err?.message || 'Padrão restaurado na tela; clique em Salvar Fluxo para gravar.');
+      } finally {
+        setIsSaving(false);
+      }
+    } else {
+      onTriggerToast('Modelo padrão de fábrica restaurado com sucesso!');
     }
   };
 
@@ -463,8 +544,14 @@ export const ChatbotFlowView: React.FC<ChatbotFlowViewProps> = ({
     onTriggerToast(`Bloco "${titles[type]}" adicionado ao fluxo!`);
   };
 
-  // Delete Node
+  // Delete Node (protects the last trigger node so the bot never breaks silently)
   const handleDeleteNode = (nodeId: string) => {
+    const targetNode = flowConfig.nodes.find((n) => n.id === nodeId);
+    const triggersCount = flowConfig.nodes.filter((n) => n.type === 'trigger').length;
+    if (targetNode?.type === 'trigger' && triggersCount <= 1) {
+      onTriggerToast('O bloco inicial (Gatilho) é obrigatório para o robô funcionar e não pode ser excluído.');
+      return;
+    }
     if (flowConfig.nodes.length <= 1) {
       onTriggerToast('O fluxo deve ter pelo menos um bloco.');
       return;
@@ -810,14 +897,27 @@ export const ChatbotFlowView: React.FC<ChatbotFlowViewProps> = ({
             {isBasicPlan ? 'Conectar WhatsApp Real (Pro)' : 'Conectar WhatsApp Real'}
           </button>
 
+          {hasUnsavedChanges && (
+            <button
+              type="button"
+              onClick={handleDiscardChanges}
+              className="px-3.5 py-2 rounded-xl border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-900 text-xs font-semibold flex items-center gap-1.5 transition-all cursor-pointer"
+              title="Descartar alterações não salvas e voltar à última versão salva"
+            >
+              <span className="material-symbols-outlined text-sm">undo</span>
+              Desfazer
+            </button>
+          )}
+
           <button
             type="button"
             onClick={handleResetToDefault}
-            className="px-3.5 py-2 rounded-xl border border-slate-300 hover:bg-slate-50 text-slate-700 text-xs font-semibold flex items-center gap-1.5 transition-all cursor-pointer"
-            title="Restaurar fluxo de atendimento pré-definido"
+            disabled={isSaving}
+            className="px-3.5 py-2 rounded-xl border border-slate-300 hover:bg-slate-50 text-slate-700 text-xs font-semibold flex items-center gap-1.5 transition-all cursor-pointer disabled:opacity-50"
+            title="Restaurar o fluxo original de fábrica (salva automaticamente)"
           >
             <span className="material-symbols-outlined text-sm">restart_alt</span>
-            Modelo Padrão
+            Restaurar Padrão
           </button>
 
           <button
@@ -845,32 +945,71 @@ export const ChatbotFlowView: React.FC<ChatbotFlowViewProps> = ({
         </div>
       </div>
 
-      {/* Aviso claro: módulo opcional / simulador sempre disponível */}
-      <div className="px-4 py-3 rounded-2xl bg-sky-50 border border-sky-200 text-sky-950 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+      {/* Aviso claro: módulo opcional + oferta de fluxo sob medida pela equipe */}
+      <div className="px-4 py-3 rounded-2xl bg-sky-50 border border-sky-200 text-sky-950 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
         <div className="flex items-start sm:items-center gap-2">
           <span className="material-symbols-outlined text-sky-600 text-base shrink-0">info</span>
           <span>
             {isBasicPlan ? (
               <>
-                <strong>Recurso opcional do Plano Pro:</strong> você pode montar e testar o fluxo livremente no simulador ao lado. Para ativar o robô no WhatsApp real, faça upgrade ou continue usando o envio manual gratuito.
+                <strong>Recurso opcional do Plano Pro:</strong> teste o fluxo livremente no simulador ao lado. Para ativar no WhatsApp real, faça upgrade — e se errar alguma configuração, clique em <strong>Restaurar Padrão</strong> a qualquer momento.
               </>
             ) : (
               <>
-                <strong>Módulo 100% opcional:</strong> o sistema funciona normalmente sem ativar o robô. Monte e teste seu fluxo no simulador ao lado e conecte ao WhatsApp real apenas quando quiser automatizar o atendimento.
+                <strong>Módulo opcional e seguro:</strong> fique à vontade para personalizar os textos e blocos. Se algo sair do lugar, clique em <strong>Restaurar Padrão</strong> para voltar ao modelo original funcionando.
               </>
             )}
           </span>
         </div>
-        {isBasicPlan && onOpenUpgradeModal && (
+        <div className="flex items-center gap-2 shrink-0">
+          <a
+            href={`https://wa.me/5531999999999?text=${encodeURIComponent(
+              `Olá! Sou da empresa ${activeTenant.name} e gostaria de solicitar a criação de um fluxo personalizado de Chatbot WhatsApp com a equipe.`
+            )}`}
+            target="_blank"
+            rel="noreferrer"
+            className="px-3 py-1.5 rounded-lg bg-white hover:bg-purple-50 text-[#630ed4] border border-purple-200 text-[11px] font-bold flex items-center gap-1 transition-colors"
+            title="Contrate nossa equipe para montar um fluxo sob medida para seu negócio"
+          >
+            <span className="material-symbols-outlined text-sm">support_agent</span>
+            Solicitar Fluxo Personalizado
+          </a>
+          {isBasicPlan && onOpenUpgradeModal && (
+            <button
+              type="button"
+              onClick={onOpenUpgradeModal}
+              className="px-3 py-1.5 rounded-lg bg-[#7c3aed] hover:bg-[#630ed4] text-white text-[11px] font-bold cursor-pointer"
+            >
+              Ver Planos
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Alerta inteligente de validação caso exista algum botão ou gatilho desconectado */}
+      {flowValidationIssues.length > 0 && (
+        <div className="px-4 py-3 rounded-2xl bg-amber-50 border border-amber-200 text-amber-950 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div className="flex items-start gap-2">
+            <span className="material-symbols-outlined text-amber-600 text-base shrink-0 mt-0.5">warning</span>
+            <div>
+              <p className="font-bold">
+                Atenção: {flowValidationIssues.length} ajuste(s) pendente(s) no fluxo
+              </p>
+              <p className="text-[11px] text-amber-800 mt-0.5">
+                {flowValidationIssues[0]}
+                {flowValidationIssues.length > 1 ? ` (+${flowValidationIssues.length - 1} outro aviso)` : ''}
+              </p>
+            </div>
+          </div>
           <button
             type="button"
-            onClick={onOpenUpgradeModal}
-            className="px-3 py-1.5 rounded-lg bg-[#7c3aed] hover:bg-[#630ed4] text-white text-[11px] font-bold shrink-0 cursor-pointer"
+            onClick={handleResetToDefault}
+            className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-bold shrink-0 cursor-pointer"
           >
-            Ver Planos
+            Restaurar Padrão de Fábrica
           </button>
-        )}
-      </div>
+        </div>
+      )}
 
       {/* Toolbar de Adição de Blocos (Add Nodes) */}
       <div className="bg-white p-3 rounded-2xl border border-[#eaedff] shadow-2xs flex items-center gap-2 flex-wrap">
