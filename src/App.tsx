@@ -230,9 +230,15 @@ function MainLayout({ screen = 'visao-geral', onNavigate }: MainLayoutProps) {
     }, 3500);
   }, []);
 
+  const tourAllowedScreens =
+    isSuperAdmin || !activeMembership?.role || activeMembership.role.toLowerCase() === 'owner'
+      ? undefined
+      : effectivePermissions.allowedScreens;
+
   const onboardingTour = useOnboardingTour({
     tenantId: activeTenant?.id,
     userId: user?.id,
+    allowedScreens: tourAllowedScreens,
     onNavigate: (newScreen) => {
       handleScreenChange(newScreen);
       window.scrollTo({ top: 0, behavior: 'smooth' });

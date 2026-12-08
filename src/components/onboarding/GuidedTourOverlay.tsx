@@ -1,6 +1,5 @@
 import React, { useState, useEffect } from 'react';
 import {
-  ONBOARDING_GUIDE_STEPS,
   ONBOARDING_PHASES,
   OnboardingLiveContext,
 } from '../../data/onboardingGuideData';
@@ -59,13 +58,15 @@ export const GuidedTourOverlay: React.FC<GuidedTourOverlayProps> = ({
                 </div>
               </div>
               <p className="text-xs sm:text-sm text-purple-100 leading-relaxed">
-                Preparamos um <strong>Tour Guiado passo a passo</strong> pelas 18 telas do sistema, na ordem exata de configuração — para você nunca ficar em dúvida sobre o que preencher primeiro.
+                Preparamos um <strong>Tour Guiado passo a passo</strong> pelas {tour.totalSteps} tela{tour.totalSteps === 1 ? '' : 's'} liberada{tour.totalSteps === 1 ? '' : 's'} para o seu perfil — para você nunca ficar em dúvida sobre como usar o sistema.
               </p>
             </div>
 
             <div className="p-6 space-y-4 text-xs text-[#4a4455]">
               <div className="space-y-2.5">
-                {ONBOARDING_PHASES.map((phase) => (
+                {ONBOARDING_PHASES.filter((phase) =>
+                  tour.steps.some((s) => s.phase === phase.id)
+                ).map((phase) => (
                   <div
                     key={phase.id}
                     className="p-3 rounded-xl bg-[#f8f9ff] border border-[#eaedff] flex items-start gap-2.5"
@@ -149,7 +150,7 @@ export const GuidedTourOverlay: React.FC<GuidedTourOverlayProps> = ({
                   type="button"
                   onClick={() => setShowIndexDrawer((prev) => !prev)}
                   className="px-2 py-1 rounded-lg bg-white/15 hover:bg-white/25 text-[11px] font-bold text-white flex items-center gap-1 transition-colors cursor-pointer"
-                  title="Ver índice completo das 18 telas"
+                  title={`Ver índice das ${tour.totalSteps} telas`}
                 >
                   <span className="material-symbols-outlined text-sm">format_list_numbered</span>
                   <span className="hidden sm:inline">{showIndexDrawer ? 'Voltar' : 'Índice'}</span>
@@ -182,7 +183,8 @@ export const GuidedTourOverlay: React.FC<GuidedTourOverlayProps> = ({
                   Clique em qualquer etapa abaixo para ir direto para aquela tela e ver a explicação:
                 </p>
                 {ONBOARDING_PHASES.map((phase) => {
-                  const phaseSteps = ONBOARDING_GUIDE_STEPS.filter((s) => s.phase === phase.id);
+                  const phaseSteps = tour.steps.filter((s) => s.phase === phase.id);
+                  if (phaseSteps.length === 0) return null;
                   return (
                     <div key={phase.id} className="space-y-1.5">
                       <h4 className="text-[11px] font-extrabold uppercase tracking-wider text-[#131b2e]">
@@ -193,6 +195,7 @@ export const GuidedTourOverlay: React.FC<GuidedTourOverlayProps> = ({
                           const isCurrent = s.id === step.id;
                           const isVisited = tour.completedStepIds.includes(s.id);
                           const check = s.checkCompletion ? s.checkCompletion(liveContext) : null;
+                          const displayOrder = tour.steps.findIndex((item) => item.id === s.id) + 1;
                           return (
                             <button
                               key={s.id}
@@ -217,7 +220,7 @@ export const GuidedTourOverlay: React.FC<GuidedTourOverlayProps> = ({
                                       : 'bg-slate-100 text-slate-600'
                                   }`}
                                 >
-                                  {check?.done || isVisited ? '✓' : s.order}
+                                  {check?.done || isVisited ? '✓' : displayOrder}
                                 </span>
                                 <span className="truncate text-xs">{s.shortTitle}</span>
                               </div>

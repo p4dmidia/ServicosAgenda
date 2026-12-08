@@ -14,6 +14,7 @@ import {
   OnboardingPhaseId,
 } from '../data/onboardingGuideData';
 import { OnboardingTourController } from '../hooks/useOnboardingTour';
+import { canAccessScreen } from '../utils/permissions';
 
 interface AjudaSuporteViewProps {
   onTriggerToast: (msg: string) => void;
@@ -31,7 +32,7 @@ export const AjudaSuporteView: React.FC<AjudaSuporteViewProps> = ({
   liveContext,
 }) => {
   const { activeTenant } = useTenant();
-  const { user } = useAuth();
+  const { user, isSuperAdmin, activeMembership } = useAuth();
 
   const [activeTab, setActiveTab] = useState<'biblioteca' | 'suporte'>('biblioteca');
   const [searchQuery, setSearchQuery] = useState('');
@@ -77,9 +78,16 @@ export const AjudaSuporteView: React.FC<AjudaSuporteViewProps> = ({
     [liveContext, activeTenant]
   );
 
+  const accessibleSteps = useMemo(() => {
+    if (tour?.steps && tour.steps.length > 0) return tour.steps;
+    return ONBOARDING_GUIDE_STEPS.filter((s) =>
+      canAccessScreen(s.screen, activeMembership?.role, activeMembership?.permissions, isSuperAdmin)
+    );
+  }, [tour?.steps, activeMembership?.role, activeMembership?.permissions, isSuperAdmin]);
+
   const checkableSteps = useMemo(
-    () => ONBOARDING_GUIDE_STEPS.filter((s) => Boolean(s.checkCompletion)),
-    []
+    () => accessibleSteps.filter((s) => Boolean(s.checkCompletion)),
+    [accessibleSteps]
   );
   const completedChecksCount = useMemo(
     () => checkableSteps.filter((s) => s.checkCompletion?.(safeLiveContext).done).length,
@@ -90,7 +98,7 @@ export const AjudaSuporteView: React.FC<AjudaSuporteViewProps> = ({
 
   const filteredSteps = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return ONBOARDING_GUIDE_STEPS.filter((step) => {
+    return accessibleSteps.filter((step) => {
       if (selectedPhase !== 'todas' && step.phase !== selectedPhase) return false;
       if (!q) return true;
       return (
@@ -103,7 +111,7 @@ export const AjudaSuporteView: React.FC<AjudaSuporteViewProps> = ({
         step.keywords.some((kw) => kw.toLowerCase().includes(q))
       );
     });
-  }, [searchQuery, selectedPhase]);
+  }, [accessibleSteps, searchQuery, selectedPhase]);
 
   const toggleExpandStep = (id: string) => {
     setExpandedStepIds((prev) =>

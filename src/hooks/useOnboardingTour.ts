@@ -16,6 +16,7 @@ import {
 interface UseOnboardingTourParams {
   tenantId?: string | null;
   userId?: string | null;
+  allowedScreens?: ScreenType[];
   onNavigate: (screen: ScreenType) => void;
   onTriggerToast: (msg: string) => void;
 }
@@ -24,6 +25,7 @@ export interface OnboardingTourController {
   isLoading: boolean;
   isSaving: boolean;
   progress: UserOnboardingProgress | null;
+  steps: OnboardingGuideStep[];
   currentStep: OnboardingGuideStep;
   currentStepIndex: number;
   totalSteps: number;
@@ -47,6 +49,7 @@ export interface OnboardingTourController {
 export function useOnboardingTour({
   tenantId,
   userId,
+  allowedScreens,
   onNavigate,
   onTriggerToast,
 }: UseOnboardingTourParams): OnboardingTourController {
@@ -57,6 +60,17 @@ export function useOnboardingTour({
   const [isTourOpen, setIsTourOpen] = useState<boolean>(false);
   const onNavigateRef = useRef(onNavigate);
   onNavigateRef.current = onNavigate;
+
+  const allowedScreensKey = allowedScreens ? allowedScreens.join(',') : '__ALL__';
+
+  const availableSteps = useMemo<OnboardingGuideStep[]>(() => {
+    if (!allowedScreens) return ONBOARDING_GUIDE_STEPS;
+    const filtered = ONBOARDING_GUIDE_STEPS.filter((s) => allowedScreens.includes(s.screen));
+    return filtered.length > 0 ? filtered : [ONBOARDING_GUIDE_STEPS[0]];
+  }, [allowedScreensKey]);
+
+  const availableStepsRef = useRef(availableSteps);
+  availableStepsRef.current = availableSteps;
 
   // Load real progress from Supabase whenever tenant or user changes
   useEffect(() => {
@@ -81,7 +95,9 @@ export function useOnboardingTour({
         } else if (loaded.status === 'in_progress') {
           setShowWelcomeModal(false);
           setIsTourOpen(true);
-          const loadedStep = getGuideStepById(loaded.currentStepId);
+          const allowed = availableStepsRef.current;
+          const loadedStep =
+            allowed.find((s) => s.id === loaded.currentStepId) || allowed[0];
           if (loadedStep) {
             onNavigateRef.current(loadedStep.screen);
           }
@@ -104,13 +120,16 @@ export function useOnboardingTour({
   }, [tenantId, userId]);
 
   const currentStep = useMemo<OnboardingGuideStep>(() => {
-    return getGuideStepById(progress?.currentStepId) || ONBOARDING_GUIDE_STEPS[0];
-  }, [progress?.currentStepId]);
+    return (
+      availableSteps.find((s) => s.id === progress?.currentStepId) ||
+      availableSteps[0]
+    );
+  }, [availableSteps, progress?.currentStepId]);
 
   const currentStepIndex = useMemo(() => {
-    const idx = ONBOARDING_GUIDE_STEPS.findIndex((s) => s.id === currentStep.id);
+    const idx = availableSteps.findIndex((s) => s.id === currentStep.id);
     return idx >= 0 ? idx : 0;
-  }, [currentStep.id]);
+  }, [availableSteps, currentStep.id]);
 
   const persistProgress = useCallback(
     async (next: {
@@ -141,7 +160,10 @@ export function useOnboardingTour({
 
   const startTour = useCallback(
     async (fromStepId?: string) => {
-      const target = getGuideStepById(fromStepId) || currentStep || ONBOARDING_GUIDE_STEPS[0];
+      const target =
+        availableSteps.find((s) => s.id === fromStepId) ||
+        currentStep ||
+        availableSteps[0];
       setShowWelcomeModal(false);
       setIsTourOpen(true);
       onNavigate(target.screen);
@@ -151,12 +173,12 @@ export function useOnboardingTour({
         completedStepIds: progress?.completedStepIds || [],
       });
     },
-    [currentStep, onNavigate, persistProgress, progress?.completedStepIds]
+    [availableSteps, currentStep, onNavigate, persistProgress, progress?.completedStepIds]
   );
 
   const goToStep = useCallback(
     async (stepId: string) => {
-      const target = getGuideStepById(stepId);
+      const target = availableSteps.find((s) => s.id === stepId);
       if (!target) return;
       setShowWelcomeModal(false);
       setIsTourOpen(true);
@@ -167,7 +189,7 @@ export function useOnboardingTour({
         completedStepIds: progress?.completedStepIds || [],
       });
     },
-    [onNavigate, persistProgress, progress?.completedStepIds]
+    [availableSteps, onNavigate, persistProgress, progress?.completedStepIds]
   );
 
   const nextStep = useCallback(async () => {
@@ -175,7 +197,7 @@ export function useOnboardingTour({
     completedSet.add(currentStep.id);
     const updatedCompleted = Array.from(completedSet);
 
-    if (currentStepIndex + 1 >= ONBOARDING_GUIDE_STEPS.length) {
+    if (currentStepIndex + 1 >= availableSteps.length) {
       setIsTourOpen(false);
       setShowWelcomeModal(false);
       await persistProgress({
@@ -184,29 +206,31 @@ export function useOnboardingTour({
         completedStepIds: updatedCompleted,
         completedAt: new Date().toISOString(),
       });
-      onTriggerToast('Tour concluído! Você conheceu todas as 18 telas do Serviços Agenda.');
+      onTriggerToast(
+        `Tour concluído! Você conheceu todas as ${availableSteps.length} tela(s) liberadas para o seu perfil.`
+      );
       return;
     }
 
-    const next = ONBOARDING_GUIDE_STEPS[currentStepIndex + 1];
+    const next = availableSteps[currentStepIndex + 1];
     onNavigate(next.screen);
     await persistProgress({
       status: 'in_progress',
       currentStepId: next.id,
       completedStepIds: updatedCompleted,
     });
-  }, [currentStep.id, currentStepIndex, onNavigate, onTriggerToast, persistProgress, progress?.completedStepIds]);
+  }, [availableSteps, currentStep.id, currentStepIndex, onNavigate, onTriggerToast, persistProgress, progress?.completedStepIds]);
 
   const prevStep = useCallback(async () => {
     if (currentStepIndex <= 0) return;
-    const prev = ONBOARDING_GUIDE_STEPS[currentStepIndex - 1];
+    const prev = availableSteps[currentStepIndex - 1];
     onNavigate(prev.screen);
     await persistProgress({
       status: 'in_progress',
       currentStepId: prev.id,
       completedStepIds: progress?.completedStepIds || [],
     });
-  }, [currentStepIndex, onNavigate, persistProgress, progress?.completedStepIds]);
+  }, [availableSteps, currentStepIndex, onNavigate, persistProgress, progress?.completedStepIds]);
 
   const pauseToFill = useCallback(async () => {
     setIsTourOpen(false);
@@ -217,12 +241,13 @@ export function useOnboardingTour({
       completedStepIds: progress?.completedStepIds || [],
     });
     onTriggerToast(
-      `Tour pausado no passo ${currentStepIndex + 1}/${ONBOARDING_GUIDE_STEPS.length} (${currentStep.shortTitle}). Preencha à vontade e clique em "Continuar Tour" no canto quando terminar!`
+      `Tour pausado no passo ${currentStepIndex + 1}/${availableSteps.length} (${currentStep.shortTitle}). Preencha à vontade e clique em "Continuar Tour" no canto quando terminar!`
     );
-  }, [currentStep.id, currentStep.shortTitle, currentStepIndex, onTriggerToast, persistProgress, progress?.completedStepIds]);
+  }, [availableSteps.length, currentStep.id, currentStep.shortTitle, currentStepIndex, onTriggerToast, persistProgress, progress?.completedStepIds]);
 
   const resumeTour = useCallback(async () => {
-    const target = getGuideStepById(progress?.currentStepId) || ONBOARDING_GUIDE_STEPS[0];
+    const target =
+      availableSteps.find((s) => s.id === progress?.currentStepId) || availableSteps[0];
     setShowWelcomeModal(false);
     setIsTourOpen(true);
     onNavigate(target.screen);
@@ -231,18 +256,18 @@ export function useOnboardingTour({
       currentStepId: target.id,
       completedStepIds: progress?.completedStepIds || [],
     });
-  }, [onNavigate, persistProgress, progress?.completedStepIds, progress?.currentStepId]);
+  }, [availableSteps, onNavigate, persistProgress, progress?.completedStepIds, progress?.currentStepId]);
 
   const dismissWelcome = useCallback(async () => {
     setShowWelcomeModal(false);
     setIsTourOpen(false);
     await persistProgress({
       status: 'dismissed',
-      currentStepId: ONBOARDING_GUIDE_STEPS[0].id,
+      currentStepId: availableSteps[0].id,
       completedStepIds: progress?.completedStepIds || [],
     });
     onTriggerToast('Sem problemas! Você pode iniciar o Tour Guiado quando quiser pelo botão de Ajuda.');
-  }, [onTriggerToast, persistProgress, progress?.completedStepIds]);
+  }, [availableSteps, onTriggerToast, persistProgress, progress?.completedStepIds]);
 
   const closeTourAndSave = useCallback(async () => {
     setIsTourOpen(false);
@@ -253,12 +278,12 @@ export function useOnboardingTour({
       completedStepIds: progress?.completedStepIds || [],
     });
     onTriggerToast(
-      `Progresso salvo no passo ${currentStepIndex + 1}/${ONBOARDING_GUIDE_STEPS.length}. Retome quando quiser pelo botão de Ajuda!`
+      `Progresso salvo no passo ${currentStepIndex + 1}/${availableSteps.length}. Retome quando quiser pelo botão de Ajuda!`
     );
-  }, [currentStep.id, currentStepIndex, onTriggerToast, persistProgress, progress?.completedStepIds]);
+  }, [availableSteps.length, currentStep.id, currentStepIndex, onTriggerToast, persistProgress, progress?.completedStepIds]);
 
   const restartTour = useCallback(async () => {
-    const first = ONBOARDING_GUIDE_STEPS[0];
+    const first = availableSteps[0];
     setShowWelcomeModal(false);
     setIsTourOpen(true);
     onNavigate(first.screen);
@@ -268,27 +293,28 @@ export function useOnboardingTour({
       completedStepIds: [],
       completedAt: null,
     });
-  }, [onNavigate, persistProgress]);
+  }, [availableSteps, onNavigate, persistProgress]);
 
   const explainScreen = useCallback(
     async (screen: ScreenType) => {
-      const match = getGuideStepByScreen(screen);
-      if (!match) {
-        onTriggerToast('Esta tela não faz parte do tour principal. Abra a Biblioteca de Ajuda para consultar todas as telas.');
+      const match = availableSteps.find((s) => s.screen === screen) || getGuideStepByScreen(screen);
+      if (!match || !availableSteps.some((s) => s.id === match.id)) {
+        onTriggerToast('Esta tela não faz parte do tour principal. Abra a Biblioteca de Ajuda para consultar suas telas.');
         return;
       }
       await goToStep(match.id);
     },
-    [goToStep, onTriggerToast]
+    [availableSteps, goToStep, onTriggerToast]
   );
 
   return {
     isLoading,
     isSaving,
     progress,
+    steps: availableSteps,
     currentStep,
     currentStepIndex,
-    totalSteps: ONBOARDING_GUIDE_STEPS.length,
+    totalSteps: availableSteps.length,
     showWelcomeModal,
     isTourOpen,
     isPaused: progress?.status === 'paused',
