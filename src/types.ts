@@ -20,6 +20,42 @@ export type ScreenType =
   | 'agendamento-online'
   | 'formularios';
 
+export type TeamMemberRole =
+  | 'owner'
+  | 'gerente'
+  | 'recepcionista'
+  | 'profissional'
+  | 'financeiro'
+  | 'personalizado';
+
+export interface TeamPermissions {
+  allowedScreens?: ScreenType[];
+  onlyOwnAgenda?: boolean;
+  canEditAppointments?: boolean;
+  canDeleteAppointments?: boolean;
+  canViewFinancialValues?: boolean;
+  canManageTeam?: boolean;
+}
+
+export interface TeamMemberRecord {
+  id: string;
+  tenantId: string;
+  tenantName?: string;
+  tenantSlug?: string;
+  userId: string;
+  name: string;
+  email: string;
+  phone?: string;
+  role: TeamMemberRole | string;
+  permissions: TeamPermissions;
+  professionalId?: string | null;
+  professionalName?: string | null;
+  isActive: boolean;
+  isSuperAdmin?: boolean;
+  createdAt: string;
+  updatedAt?: string;
+}
+
 export type AppointmentStatus = 
   | 'CONFIRMADO' 
   | 'AGENDADO' 

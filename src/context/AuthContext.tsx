@@ -2,6 +2,7 @@ import React, { createContext, useContext, useState, useEffect, useCallback } fr
 import { User, Session, AuthChangeEvent } from '@supabase/supabase-js';
 import { supabase } from '../lib/supabase';
 import { Database } from '../types/database.types';
+import { TeamPermissions } from '../types';
 import { provisionNewCompanyTenant } from '../services/tenantService';
 
 export type TenantRow = Database['public']['Tables']['tenants']['Row'];
@@ -11,6 +12,11 @@ export interface TenantMembership {
   tenant_id: string;
   user_id: string;
   role: string;
+  permissions?: TeamPermissions;
+  professional_id?: string | null;
+  is_active?: boolean;
+  display_name?: string | null;
+  email?: string | null;
   created_at: string;
   tenants: TenantRow | null;
 }
@@ -36,6 +42,7 @@ interface AuthContextType {
   tenantMemberships: TenantMembership[];
   activeMembership: TenantMembership | null;
   clientProfile: ClientProfile | null;
+  isAccountDeactivated: boolean;
   isPasswordRecovery: boolean;
   setActiveTenantId: (tenantId: string) => void;
   signInWithEmail: (email: string, password: string) => Promise<{ success: boolean; error?: string }>;
@@ -59,6 +66,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return localStorage.getItem('saas_active_membership_tenant_id') || null;
   });
   const [clientProfile, setClientProfile] = useState<ClientProfile | null>(null);
+  const [isAccountDeactivated, setIsAccountDeactivated] = useState<boolean>(false);
   const [isPasswordRecovery, setIsPasswordRecovery] = useState<boolean>(() => {
     if (typeof window !== 'undefined') {
       const hash = window.location.hash;
@@ -70,6 +78,21 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   // Fetch in parallel: (a) super_admins, (b) tenant_members with tenants join, (c) clients row
   const fetchUserData = useCallback(async (currentUserId: string, currentUserEmail?: string) => {
     try {
+      const fetchMemberships = async () => {
+        const extended = await supabase
+          .from('tenant_members')
+          .select('id, tenant_id, user_id, role, permissions, professional_id, is_active, display_name, email, created_at, tenants(*)')
+          .eq('user_id', currentUserId);
+
+        if (extended.error && (extended.error.code === '42703' || extended.error.message?.includes('does not exist'))) {
+          return supabase
+            .from('tenant_members')
+            .select('id, tenant_id, user_id, role, created_at, tenants(*)')
+            .eq('user_id', currentUserId);
+        }
+        return extended;
+      };
+
       const [superAdminRes, membershipsRes, clientRes] = await Promise.all([
         // (a) Check if user is in super_admins (policy allows reading own row)
         supabase
@@ -78,11 +101,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           .eq('user_id', currentUserId)
           .maybeSingle(),
 
-        // (b) Rows in tenant_members joined with tenants
-        supabase
-          .from('tenant_members')
-          .select('id, tenant_id, user_id, role, created_at, tenants(*)')
-          .eq('user_id', currentUserId),
+        // (b) Rows in tenant_members joined with tenants (retrocompatible)
+        fetchMemberships(),
 
         // (c) Check if exists row in clients with user_id = current user
         supabase
@@ -102,28 +122,44 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       // Process super_admins — confia exclusivamente na tabela public.super_admins do banco
       const isAdmin = !superAdminRes.error && Boolean(superAdminRes.data);
       setIsSuperAdmin(isAdmin);
+      setIsAccountDeactivated(false);
 
       // Process tenant_members
       let formattedMemberships: TenantMembership[] = [];
+      let hadInactiveMembership = false;
       if (!membershipsRes.error && membershipsRes.data && membershipsRes.data.length > 0) {
-        formattedMemberships = (membershipsRes.data as any[])
+        const allRows = (membershipsRes.data as any[])
           .filter((row) => row.tenants) // must have joined tenant
           .map((row) => ({
             id: row.id,
             tenant_id: row.tenant_id,
             user_id: row.user_id,
             role: row.role,
+            permissions:
+              row.permissions && typeof row.permissions === 'object'
+                ? (row.permissions as TeamPermissions)
+                : {},
+            professional_id: row.professional_id ?? null,
+            is_active: row.is_active !== false,
+            display_name: row.display_name ?? null,
+            email: row.email ?? null,
             created_at: row.created_at,
             tenants: row.tenants as TenantRow | null,
           }));
 
+        hadInactiveMembership = allRows.some((m) => m.is_active === false);
+        formattedMemberships = allRows.filter((m) => m.is_active !== false);
+
         // Se o usuário não for Super Admin e possuir mais de 1 membership, filtramos empresas espúrias
+        // IMPORTANTE: preservamos sempre vínculos legítimos de funcionários (role !== 'owner')
         if (!isAdmin && formattedMemberships.length > 1) {
           const userMeta = (await supabase.auth.getUser())?.data?.user?.user_metadata || {};
           const registeredBusinessName = (userMeta.business_name || '').toLowerCase().trim();
 
-          // Prioriza as empresas legítimas do usuário (por email do dono ou pelo nome cadastrado)
           const validMemberships = formattedMemberships.filter((m) => {
+            if (m.role && m.role.toLowerCase() !== 'owner') {
+              return true;
+            }
             const tenantOwnerEmail = (m.tenants?.owner_email || '').toLowerCase().trim();
             const tenantName = (m.tenants?.name || '').toLowerCase().trim();
             const currentEmail = (emailToCheck || '').toLowerCase().trim();
@@ -150,8 +186,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           });
 
           if (validMemberships.length > 0) {
-            // Remove do banco de dados os vínculos espúrios encontrados
-            const spurious = formattedMemberships.filter((m) => !validMemberships.some((v) => v.id === m.id));
+            const spurious = formattedMemberships.filter(
+              (m) => m.role === 'owner' && !validMemberships.some((v) => v.id === m.id)
+            );
             if (spurious.length > 0) {
               const spuriousIds = spurious.map((s) => s.id);
               (async () => {
@@ -162,26 +199,24 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
               })();
             }
 
-            // Deduplica por nome normalizado da empresa para evitar duplicatas da mesma empresa
-            const uniqueByName = new Map<string, TenantMembership>();
+            const uniqueById = new Map<string, TenantMembership>();
             validMemberships.forEach((m) => {
-              const key = (m.tenants?.name || m.tenant_id).toLowerCase().trim();
-              if (!uniqueByName.has(key)) {
-                uniqueByName.set(key, m);
+              const key = m.tenant_id;
+              if (!uniqueById.has(key)) {
+                uniqueById.set(key, m);
               }
             });
-            formattedMemberships = Array.from(uniqueByName.values());
+            formattedMemberships = Array.from(uniqueById.values());
           }
         } else if (!isAdmin && formattedMemberships.length > 0) {
-          // Deduplica mesmo se houver apenas 1 ou mais
-          const uniqueByName = new Map<string, TenantMembership>();
+          const uniqueById = new Map<string, TenantMembership>();
           formattedMemberships.forEach((m) => {
-            const key = (m.tenants?.name || m.tenant_id).toLowerCase().trim();
-            if (!uniqueByName.has(key)) {
-              uniqueByName.set(key, m);
+            const key = m.tenant_id;
+            if (!uniqueById.has(key)) {
+              uniqueById.set(key, m);
             }
           });
-          formattedMemberships = Array.from(uniqueByName.values());
+          formattedMemberships = Array.from(uniqueById.values());
         }
       }
 
@@ -238,9 +273,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           }
 
           const isClientOnly = userMeta.account_type === 'cliente';
+          const isStaffAccount = userMeta.account_type === 'funcionario';
 
-          // If not explicitly a client, treat as empresa owner
-          if (!isClientOnly) {
+          // Funcionário desativado ou removido da equipe NÃO deve provisionar empresa nova
+          if ((isStaffAccount || hadInactiveMembership) && !isAdmin) {
+            setIsAccountDeactivated(true);
+          } else if (!isClientOnly) {
             const emailPrefix = emailToCheck ? emailToCheck.split('@')[0] : 'Empresa';
             const cleanPrefix = emailPrefix.replace(/[._-]+/g, ' ').replace(/\b\w/g, (c: string) => c.toUpperCase());
             const bName = userMeta.business_name || (cleanPrefix.toLowerCase().includes('barbearia') ? cleanPrefix : `${cleanPrefix}`);
@@ -689,6 +727,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         tenantMemberships,
         activeMembership,
         clientProfile,
+        isAccountDeactivated,
         isPasswordRecovery,
         setActiveTenantId: handleSelectActiveTenant,
         signInWithEmail,

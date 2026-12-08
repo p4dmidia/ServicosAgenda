@@ -135,21 +135,39 @@ export interface Database {
           tenant_id: string;
           user_id: string;
           role: string;
+          permissions: Json;
+          professional_id: string | null;
+          is_active: boolean;
+          display_name: string | null;
+          email: string | null;
           created_at: string;
+          updated_at: string;
         };
         Insert: {
           id?: string;
           tenant_id: string;
           user_id: string;
           role?: string;
+          permissions?: Json;
+          professional_id?: string | null;
+          is_active?: boolean;
+          display_name?: string | null;
+          email?: string | null;
           created_at?: string;
+          updated_at?: string;
         };
         Update: {
           id?: string;
           tenant_id?: string;
           user_id?: string;
           role?: string;
+          permissions?: Json;
+          professional_id?: string | null;
+          is_active?: boolean;
+          display_name?: string | null;
+          email?: string | null;
           created_at?: string;
+          updated_at?: string;
         };
         Relationships: [
           {

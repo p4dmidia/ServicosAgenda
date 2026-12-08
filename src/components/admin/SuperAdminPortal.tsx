@@ -17,8 +17,9 @@ import {
   fetchAuditLogsFromSupabase,
   createAuditLogInSupabase,
 } from '../../services/saasBillingService';
+import { TeamUsersManager } from '../TeamUsersManager';
 
-type AdminTab = 'empresas' | 'faturamento' | 'auditoria';
+type AdminTab = 'empresas' | 'usuarios' | 'faturamento' | 'auditoria';
 
 export const SuperAdminPortal: React.FC = () => {
   const { user, signOut } = useAuth();
@@ -317,6 +318,23 @@ export const SuperAdminPortal: React.FC = () => {
                 Empresas
               </span>
               <span className="text-xs px-2 py-0.5 rounded-full bg-black/20">{tenants.length}</span>
+            </button>
+
+            <button
+              onClick={() => setActiveTab('usuarios')}
+              className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-sm font-medium transition-all cursor-pointer ${
+                activeTab === 'usuarios'
+                  ? 'bg-purple-600 text-white shadow-md shadow-purple-600/30'
+                  : 'text-slate-400 hover:bg-slate-800 hover:text-slate-200'
+              }`}
+            >
+              <span className="flex items-center gap-3">
+                <span className="material-symbols-outlined text-[1.25rem]">manage_accounts</span>
+                Usuários
+              </span>
+              <span className="text-[10px] px-2 py-0.5 rounded-full bg-purple-500/20 text-purple-200 font-bold">
+                Global
+              </span>
             </button>
 
             <button
@@ -700,6 +718,16 @@ export const SuperAdminPortal: React.FC = () => {
                 )}
               </div>
             </div>
+          )}
+
+          {/* ABA 2: GESTÃO GLOBAL DE USUÁRIOS */}
+          {activeTab === 'usuarios' && (
+            <TeamUsersManager
+              mode="super-admin"
+              tenants={tenants}
+              theme="dark"
+              onNotify={(msg, type) => showFeedback(type || 'success', msg)}
+            />
           )}
 
           {/* ABA 3: AUDITORIA */}

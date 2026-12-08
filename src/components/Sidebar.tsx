@@ -5,6 +5,7 @@ import { useTenant } from '../context/TenantContext';
 import { useAuth } from '../context/AuthContext';
 import { BrandLogo } from './common/BrandLogo';
 import { mapDbTenantToAppTenant } from '../services/tenantService';
+import { canAccessScreen } from '../utils/permissions';
 
 interface SidebarProps {
   currentScreen: ScreenType;
@@ -60,7 +61,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   const canSwitchTenants = isSuperAdmin || availableTenants.length > 1;
 
-  const NAV_ITEMS: NavItem[] = [
+  const ALL_NAV_ITEMS: NavItem[] = [
     { id: 'visao-geral', label: 'Visão Geral', icon: 'grid_view' },
     { 
       id: 'agenda', 
@@ -84,6 +85,22 @@ export const Sidebar: React.FC<SidebarProps> = ({
     { id: 'afiliados', label: 'Parceiros & Afiliados', icon: 'share' },
     { id: 'relatorios', label: 'Relatórios', icon: 'bar_chart' },
   ];
+
+  const NAV_ITEMS: NavItem[] = ALL_NAV_ITEMS.filter((item) =>
+    canAccessScreen(
+      item.id,
+      activeMembership?.role,
+      activeMembership?.permissions,
+      isSuperAdmin
+    )
+  );
+
+  const canAccessConfig = canAccessScreen(
+    'configuracoes',
+    activeMembership?.role,
+    activeMembership?.permissions,
+    isSuperAdmin
+  );
 
   // Only super admins see the Super Admin SaaS portal in the sidebar
   if (isSuperAdmin) {
@@ -286,27 +303,29 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
         {/* Footer Settings & Support */}
         <div className="p-3 flex flex-col gap-0.5 bg-[#283044] border-t border-white/5">
-          <button
-            id="nav-item-configuracoes"
-            onClick={() => handleSelectScreen('configuracoes')}
-            className={`flex items-center justify-between px-3 py-2 rounded-lg text-left transition-all ${
-              highlightedTourScreen === 'configuracoes'
-                ? 'bg-[#7c3aed] text-white font-semibold ring-2 ring-emerald-400 ring-offset-2 ring-offset-[#283044] shadow-lg'
-                : currentScreen === 'configuracoes'
-                ? 'bg-[#7c3aed] text-white font-medium'
-                : 'text-[#ccc3d8] hover:bg-white/10 hover:text-[#eef0ff]'
-            }`}
-          >
-            <span className="flex items-center gap-3">
-              <span className="material-symbols-outlined text-[1.25rem]">settings</span>
-              <span className="text-sm">Configurações</span>
-            </span>
-            {highlightedTourScreen === 'configuracoes' && (
-              <span className="px-1.5 py-0.5 rounded-full bg-emerald-400 text-[#131b2e] text-[10px] font-extrabold leading-none">
-                Tour
+          {canAccessConfig && (
+            <button
+              id="nav-item-configuracoes"
+              onClick={() => handleSelectScreen('configuracoes')}
+              className={`flex items-center justify-between px-3 py-2 rounded-lg text-left transition-all ${
+                highlightedTourScreen === 'configuracoes'
+                  ? 'bg-[#7c3aed] text-white font-semibold ring-2 ring-emerald-400 ring-offset-2 ring-offset-[#283044] shadow-lg'
+                  : currentScreen === 'configuracoes'
+                  ? 'bg-[#7c3aed] text-white font-medium'
+                  : 'text-[#ccc3d8] hover:bg-white/10 hover:text-[#eef0ff]'
+              }`}
+            >
+              <span className="flex items-center gap-3">
+                <span className="material-symbols-outlined text-[1.25rem]">settings</span>
+                <span className="text-sm">Configurações</span>
               </span>
-            )}
-          </button>
+              {highlightedTourScreen === 'configuracoes' && (
+                <span className="px-1.5 py-0.5 rounded-full bg-emerald-400 text-[#131b2e] text-[10px] font-extrabold leading-none">
+                  Tour
+                </span>
+              )}
+            </button>
+          )}
           <button
             id="nav-item-ajuda-e-suporte"
             onClick={() => handleSelectScreen('ajuda-e-suporte')}

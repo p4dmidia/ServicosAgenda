@@ -58,6 +58,11 @@ import { SaaSPlanModal } from './components/saas/SaaSPlanModal';
 import { useOnboardingTour } from './hooks/useOnboardingTour';
 import { GuidedTourOverlay } from './components/onboarding/GuidedTourOverlay';
 import { FloatingHelpWidget } from './components/onboarding/FloatingHelpWidget';
+import {
+  canAccessScreen,
+  getEffectivePermissions,
+  getFirstAllowedScreen,
+} from './utils/permissions';
 
 interface MainLayoutProps {
   screen?: ScreenType;
@@ -83,7 +88,56 @@ function MainLayout({ screen = 'visao-geral', onNavigate }: MainLayoutProps) {
   const [professionals, setProfessionals] = useState<Professional[]>([]);
 
   const { activeTenant, isLoadingTenants } = useTenant();
-  const { isSuperAdmin, user } = useAuth();
+  const { isSuperAdmin, user, activeMembership, isAccountDeactivated, signOut } = useAuth();
+
+  const effectivePermissions = getEffectivePermissions(
+    activeMembership?.role,
+    activeMembership?.permissions,
+    isSuperAdmin
+  );
+
+  const isCurrentScreenAllowed = canAccessScreen(
+    currentScreen,
+    activeMembership?.role,
+    activeMembership?.permissions,
+    isSuperAdmin
+  );
+
+  // Redireciona automaticamente se um funcionário tentar acessar uma tela sem permissão
+  useEffect(() => {
+    if (!isSuperAdmin && activeMembership && !isCurrentScreenAllowed) {
+      const fallback = getFirstAllowedScreen(
+        activeMembership.role,
+        activeMembership.permissions,
+        isSuperAdmin
+      );
+      handleScreenChange(fallback);
+    }
+  }, [isSuperAdmin, activeMembership, isCurrentScreenAllowed]);
+
+  const restrictedProfId =
+    !isSuperAdmin &&
+    activeMembership?.role?.toLowerCase() !== 'owner' &&
+    effectivePermissions.onlyOwnAgenda &&
+    activeMembership?.professional_id
+      ? activeMembership.professional_id
+      : null;
+
+  const agendaProfessionals = restrictedProfId
+    ? professionals.filter((p) => p.id === restrictedProfId)
+    : professionals;
+
+  const agendaAppointments = restrictedProfId
+    ? appointments.filter((a) => {
+        if (a.professionalId && a.professionalId === restrictedProfId) return true;
+        const matchedProf = professionals.find((p) => p.id === restrictedProfId);
+        return Boolean(
+          matchedProf &&
+            a.professional &&
+            a.professional.toLowerCase() === matchedProf.name.toLowerCase()
+        );
+      })
+    : appointments;
 
   // Load appointments, clients, services and professionals from Supabase when tenant changes
   const loadTenantData = useCallback(async () => {
@@ -471,7 +525,25 @@ function MainLayout({ screen = 'visao-geral', onNavigate }: MainLayoutProps) {
 
         {/* Dynamic Screen Content */}
         <main className="flex-1 px-4 sm:px-6 md:px-8 pt-4 pb-8 max-w-7xl w-full mx-auto">
-          {!activeTenant && currentScreen !== 'super-admin' ? (
+          {isAccountDeactivated ? (
+            <div className="min-h-[380px] flex flex-col items-center justify-center p-6 text-center bg-white rounded-2xl border border-rose-200 shadow-xs mt-4">
+              <div className="w-14 h-14 rounded-2xl bg-rose-50 text-rose-600 flex items-center justify-center mb-3">
+                <span className="material-symbols-outlined text-3xl">block</span>
+              </div>
+              <h2 className="text-lg font-bold text-[#131b2e]">Acesso Desativado</h2>
+              <p className="text-xs sm:text-sm text-[#7b7487] max-w-md mt-1">
+                Seu acesso de funcionário foi desativado ou removido pelo administrador da empresa.
+                Entre em contato com o proprietário para reativar seu login.
+              </p>
+              <button
+                type="button"
+                onClick={() => signOut()}
+                className="mt-4 px-5 py-2.5 rounded-xl bg-[#7c3aed] hover:bg-[#630ed4] text-white text-xs font-bold cursor-pointer"
+              >
+                Sair da Conta
+              </button>
+            </div>
+          ) : !activeTenant && currentScreen !== 'super-admin' ? (
             isLoadingTenants ? (
               <div className="min-h-[360px] flex flex-col items-center justify-center p-6 text-center">
                 <div className="w-12 h-12 rounded-2xl bg-[#7c3aed] flex items-center justify-center text-white shadow-lg mb-3 animate-pulse">
@@ -512,8 +584,8 @@ function MainLayout({ screen = 'visao-geral', onNavigate }: MainLayoutProps) {
 
           {currentScreen === 'agenda' && (
             <AgendaView
-              appointments={appointments}
-              professionals={professionals}
+              appointments={agendaAppointments}
+              professionals={agendaProfessionals}
               onOpenNewAppointment={() => setIsNewAppointmentOpen(true)}
               onTriggerToast={showToast}
               onOpenWhatsAppChat={handleOpenWhatsAppChat}

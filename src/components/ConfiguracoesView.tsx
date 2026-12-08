@@ -1,13 +1,15 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useTenant } from '../context/TenantContext';
+import { useAuth } from '../context/AuthContext';
 import { ContractModal } from './auth/ContractModal';
+import { TeamUsersManager } from './TeamUsersManager';
 
 interface ConfiguracoesViewProps {
   onTriggerToast: (msg: string) => void;
 }
 
-type TabType = 'geral' | 'agenda' | 'notificacoes' | 'integracoes';
+type TabType = 'geral' | 'agenda' | 'notificacoes' | 'integracoes' | 'usuarios';
 
 const ALL_WEEK_DAYS = ['Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado', 'Domingo'];
 
@@ -61,13 +63,19 @@ function resizeLogoFileToDataUrl(file: File): Promise<string> {
 
 export const ConfiguracoesView: React.FC<ConfiguracoesViewProps> = ({ onTriggerToast }) => {
   const { activeTenant, updateTenant } = useTenant();
+  const { isSuperAdmin, activeMembership } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
   const logoInputRef = useRef<HTMLInputElement>(null);
+
+  const canManageTeamUsers =
+    isSuperAdmin || !activeMembership?.role || activeMembership.role.toLowerCase() === 'owner';
 
   // Tab persistence via URL search param
   const currentTabFromUrl = searchParams.get('tab') as TabType | null;
   const initialTab: TabType =
-    currentTabFromUrl && ['geral', 'agenda', 'notificacoes', 'integracoes'].includes(currentTabFromUrl)
+    currentTabFromUrl &&
+    ['geral', 'agenda', 'notificacoes', 'integracoes', 'usuarios'].includes(currentTabFromUrl) &&
+    (currentTabFromUrl !== 'usuarios' || canManageTeamUsers)
       ? currentTabFromUrl
       : 'geral';
 
@@ -464,6 +472,21 @@ export const ConfiguracoesView: React.FC<ConfiguracoesViewProps> = ({ onTriggerT
           <span className="material-symbols-outlined text-[1.125rem]">integration_instructions</span>
           PIX & Integrações
         </button>
+
+        {canManageTeamUsers && (
+          <button
+            type="button"
+            onClick={() => setActiveTab('usuarios')}
+            className={`pb-3 font-semibold text-sm transition-colors border-b-2 flex items-center gap-2 whitespace-nowrap cursor-pointer ${
+              activeTab === 'usuarios'
+                ? 'border-[#7c3aed] text-[#7c3aed]'
+                : 'border-transparent text-[#7b7487] hover:text-[#131b2e]'
+            }`}
+          >
+            <span className="material-symbols-outlined text-[1.125rem]">manage_accounts</span>
+            Usuários & Permissões
+          </button>
+        )}
       </div>
 
       {/* ======================================================== */}
@@ -1060,6 +1083,17 @@ export const ConfiguracoesView: React.FC<ConfiguracoesViewProps> = ({ onTriggerT
             </button>
           </div>
         </form>
+      )}
+
+      {/* ABA 5: USUÁRIOS & PERMISSÕES DA EMPRESA */}
+      {activeTab === 'usuarios' && canManageTeamUsers && (
+        <TeamUsersManager
+          mode="tenant"
+          tenantId={activeTenant.id}
+          tenantName={activeTenant.name}
+          theme="light"
+          onNotify={(msg) => onTriggerToast(msg)}
+        />
       )}
 
       {/* Modal de Contrato da Plataforma */}
