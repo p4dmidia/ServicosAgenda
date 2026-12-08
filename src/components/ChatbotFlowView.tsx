@@ -150,6 +150,14 @@ export const ChatbotFlowView: React.FC<ChatbotFlowViewProps> = ({
   const [lastSavedFlow, setLastSavedFlow] = useState<ChatbotFlowConfig | null>(null);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [showSimulator, setShowSimulator] = useState<boolean>(true);
+  const [confirmDialog, setConfirmDialog] = useState<{
+    title: string;
+    description: string;
+    details?: string[];
+    confirmLabel: string;
+    tone: 'purple' | 'amber' | 'rose';
+    onConfirm: () => Promise<void> | void;
+  } | null>(null);
 
   // Webhook Modal & Z-API Sync State
   const [isWebhookModalOpen, setIsWebhookModalOpen] = useState(false);
@@ -272,27 +280,23 @@ export const ChatbotFlowView: React.FC<ChatbotFlowViewProps> = ({
 
   const handleDiscardChanges = () => {
     if (!lastSavedFlow) return;
-    if (window.confirm('Descartar alterações não salvas e voltar para a última versão que estava salva?')) {
-      setFlowConfig(lastSavedFlow);
-      setSelectedNodeId(null);
-      handleFitToView(lastSavedFlow.nodes);
-      onTriggerToast('Alterações descartadas! Fluxo restaurado para a última versão salva.');
-    }
+    setConfirmDialog({
+      title: 'Descartar alterações não salvas?',
+      description:
+        'Todas as modificações feitas desde o último salvamento serão descartadas e o fluxo voltará para a última versão salva.',
+      confirmLabel: 'Sim, descartar',
+      tone: 'amber',
+      onConfirm: () => {
+        setFlowConfig(lastSavedFlow);
+        setSelectedNodeId(null);
+        handleFitToView(lastSavedFlow.nodes);
+        onTriggerToast('Alterações descartadas! Fluxo restaurado para a última versão salva.');
+      },
+    });
   };
 
-  // Save Flow directly in Supabase (chatbot_flows + tenants.settings.chatbotFlow)
-  const handleSaveFlow = async () => {
+  const executeSaveFlow = async () => {
     if (!activeTenant) return;
-
-    if (flowValidationIssues.length > 0) {
-      const proceed = window.confirm(
-        `Atenção! Encontramos ${flowValidationIssues.length} pendência(s) no fluxo:\n\n• ${flowValidationIssues
-          .slice(0, 3)
-          .join('\n• ')}\n\nDeseja salvar mesmo assim? (Recomendamos corrigir ou usar "Restaurar Padrão").`
-      );
-      if (!proceed) return;
-    }
-
     setIsSaving(true);
     try {
       const savedFlow = await upsertChatbotFlowInSupabase(activeTenant.id, flowConfig);
@@ -315,15 +319,27 @@ export const ChatbotFlowView: React.FC<ChatbotFlowViewProps> = ({
     }
   };
 
-  // Reset to default factory flow and save immediately in Supabase
-  const handleResetToDefault = async () => {
-    if (
-      !window.confirm(
-        'Deseja restaurar o fluxo para o Padrão de Fábrica? Isso devolve o robô completo e funcional original e salva automaticamente.'
-      )
-    ) {
+  // Save Flow directly in Supabase (chatbot_flows + tenants.settings.chatbotFlow)
+  const handleSaveFlow = async () => {
+    if (!activeTenant) return;
+
+    if (flowValidationIssues.length > 0) {
+      setConfirmDialog({
+        title: `Existem ${flowValidationIssues.length} pendência(s) no fluxo`,
+        description:
+          'Recomendamos corrigir os itens abaixo (ou clicar em "Restaurar Padrão") antes de salvar para evitar que algum botão fique sem resposta:',
+        details: flowValidationIssues.slice(0, 4),
+        confirmLabel: 'Salvar mesmo assim',
+        tone: 'amber',
+        onConfirm: executeSaveFlow,
+      });
       return;
     }
+
+    await executeSaveFlow();
+  };
+
+  const executeResetToDefault = async () => {
     const def = createDefaultFlow(activeTenant?.name || 'nossa empresa', activeTenant?.slug || 'empresa');
     setFlowConfig(def);
     setSelectedNodeId(null);
@@ -350,6 +366,18 @@ export const ChatbotFlowView: React.FC<ChatbotFlowViewProps> = ({
     } else {
       onTriggerToast('Modelo padrão de fábrica restaurado com sucesso!');
     }
+  };
+
+  // Reset to default factory flow and save immediately in Supabase
+  const handleResetToDefault = () => {
+    setConfirmDialog({
+      title: 'Restaurar Padrão de Fábrica?',
+      description:
+        'Isso substitui o fluxo atual pelo modelo original completo e funcional da plataforma e já salva automaticamente no banco de dados.',
+      confirmLabel: 'Sim, restaurar padrão',
+      tone: 'purple',
+      onConfirm: executeResetToDefault,
+    });
   };
 
   // Fit entire flow nicely inside the visible canvas
@@ -1887,6 +1915,82 @@ export const ChatbotFlowView: React.FC<ChatbotFlowViewProps> = ({
                 className="px-5 py-2.5 rounded-xl bg-slate-200 hover:bg-slate-300 text-slate-700 font-bold text-xs transition-colors cursor-pointer"
               >
                 Fechar
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL DE CONFIRMAÇÃO ESTILIZADA (SUBSTITUI window.confirm NATIVO) */}
+      {confirmDialog && (
+        <div
+          className="fixed inset-0 z-[70] bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-150"
+          onClick={() => setConfirmDialog(null)}
+        >
+          <div
+            className="bg-white rounded-2xl w-full max-w-md shadow-2xl border border-[#eaedff] overflow-hidden animate-in zoom-in-95 duration-150"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="p-5 flex items-start gap-3.5">
+              <div
+                className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
+                  confirmDialog.tone === 'amber'
+                    ? 'bg-amber-100 text-amber-700'
+                    : confirmDialog.tone === 'rose'
+                    ? 'bg-rose-100 text-rose-700'
+                    : 'bg-purple-100 text-[#7c3aed]'
+                }`}
+              >
+                <span className="material-symbols-outlined text-xl">
+                  {confirmDialog.tone === 'amber'
+                    ? 'warning'
+                    : confirmDialog.tone === 'rose'
+                    ? 'delete'
+                    : 'restart_alt'}
+                </span>
+              </div>
+              <div className="min-w-0 flex-1">
+                <h3 className="text-sm font-extrabold text-[#131b2e]">
+                  {confirmDialog.title}
+                </h3>
+                <p className="text-xs text-[#4a4455] mt-1 leading-relaxed">
+                  {confirmDialog.description}
+                </p>
+                {confirmDialog.details && confirmDialog.details.length > 0 && (
+                  <ul className="mt-2.5 space-y-1 p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-[11px] text-amber-900 list-disc list-inside">
+                    {confirmDialog.details.map((item, idx) => (
+                      <li key={idx}>{item}</li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            </div>
+
+            <div className="px-5 py-3.5 bg-[#f8f9ff] border-t border-[#eaedff] flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirmDialog(null)}
+                className="px-4 py-2 rounded-xl border border-[#cbd5e1] bg-white hover:bg-slate-50 text-xs font-semibold text-[#4a4455] cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={isSaving}
+                onClick={async () => {
+                  const action = confirmDialog.onConfirm;
+                  setConfirmDialog(null);
+                  await action();
+                }}
+                className={`px-4 py-2 rounded-xl text-white text-xs font-bold shadow-xs cursor-pointer disabled:opacity-50 ${
+                  confirmDialog.tone === 'amber'
+                    ? 'bg-amber-600 hover:bg-amber-700'
+                    : confirmDialog.tone === 'rose'
+                    ? 'bg-rose-600 hover:bg-rose-700'
+                    : 'bg-[#7c3aed] hover:bg-[#630ed4]'
+                }`}
+              >
+                {confirmDialog.confirmLabel}
               </button>
             </div>
           </div>
