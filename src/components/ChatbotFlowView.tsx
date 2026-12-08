@@ -147,7 +147,11 @@ export const ChatbotFlowView: React.FC<ChatbotFlowViewProps> = ({
   });
 
   const [isSaving, setIsSaving] = useState(false);
-  const [lastSavedFlow, setLastSavedFlow] = useState<ChatbotFlowConfig | null>(null);
+  const [undoStack, setUndoStack] = useState<ChatbotFlowConfig[]>([]);
+  const [redoStack, setRedoStack] = useState<ChatbotFlowConfig[]>([]);
+  const lastCommittedSnapshotRef = useRef<string>('');
+  const lastCommittedConfigRef = useRef<ChatbotFlowConfig | null>(null);
+  const isApplyingHistoryRef = useRef(false);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [showSimulator, setShowSimulator] = useState<boolean>(true);
   const [confirmDialog, setConfirmDialog] = useState<{
@@ -229,8 +233,12 @@ export const ChatbotFlowView: React.FC<ChatbotFlowViewProps> = ({
         } else {
           resolved = createDefaultFlow(activeTenant.name || 'nossa empresa', activeTenant.slug || 'empresa');
         }
+        isApplyingHistoryRef.current = true;
         setFlowConfig(resolved);
-        setLastSavedFlow(resolved);
+        lastCommittedConfigRef.current = resolved;
+        lastCommittedSnapshotRef.current = JSON.stringify(resolved);
+        setUndoStack([]);
+        setRedoStack([]);
       })
       .catch((err: any) => {
         if (cancelled) return;
@@ -273,26 +281,60 @@ export const ChatbotFlowView: React.FC<ChatbotFlowViewProps> = ({
     return issues;
   }, [flowConfig.nodes]);
 
-  const hasUnsavedChanges = useMemo(() => {
-    if (!lastSavedFlow) return false;
-    return JSON.stringify(flowConfig) !== JSON.stringify(lastSavedFlow);
-  }, [flowConfig, lastSavedFlow]);
+  // Grava histórico automático (com debounce de 350ms e pausa durante arraste) para Desfazer / Refazer
+  useEffect(() => {
+    if (draggingNodeId) return;
 
-  const handleDiscardChanges = () => {
-    if (!lastSavedFlow) return;
-    setConfirmDialog({
-      title: 'Descartar alterações não salvas?',
-      description:
-        'Todas as modificações feitas desde o último salvamento serão descartadas e o fluxo voltará para a última versão salva.',
-      confirmLabel: 'Sim, descartar',
-      tone: 'amber',
-      onConfirm: () => {
-        setFlowConfig(lastSavedFlow);
-        setSelectedNodeId(null);
-        handleFitToView(lastSavedFlow.nodes);
-        onTriggerToast('Alterações descartadas! Fluxo restaurado para a última versão salva.');
-      },
-    });
+    const currentSerialized = JSON.stringify(flowConfig);
+
+    if (isApplyingHistoryRef.current) {
+      isApplyingHistoryRef.current = false;
+      lastCommittedSnapshotRef.current = currentSerialized;
+      lastCommittedConfigRef.current = flowConfig;
+      return;
+    }
+
+    if (!lastCommittedSnapshotRef.current) {
+      lastCommittedSnapshotRef.current = currentSerialized;
+      lastCommittedConfigRef.current = flowConfig;
+      return;
+    }
+
+    if (currentSerialized === lastCommittedSnapshotRef.current) return;
+
+    const timer = setTimeout(() => {
+      const prevConfig = lastCommittedConfigRef.current;
+      if (prevConfig && JSON.stringify(prevConfig) !== currentSerialized) {
+        setUndoStack((prev) => [...prev.slice(-29), prevConfig]);
+        setRedoStack([]);
+      }
+      lastCommittedSnapshotRef.current = currentSerialized;
+      lastCommittedConfigRef.current = flowConfig;
+    }, 350);
+
+    return () => clearTimeout(timer);
+  }, [flowConfig, draggingNodeId]);
+
+  const handleUndo = () => {
+    if (undoStack.length === 0) return;
+    const previous = undoStack[undoStack.length - 1];
+    isApplyingHistoryRef.current = true;
+    setUndoStack((prev) => prev.slice(0, -1));
+    setRedoStack((prev) => [...prev.slice(-29), flowConfig]);
+    setFlowConfig(previous);
+    lastCommittedConfigRef.current = previous;
+    lastCommittedSnapshotRef.current = JSON.stringify(previous);
+  };
+
+  const handleRedo = () => {
+    if (redoStack.length === 0) return;
+    const next = redoStack[redoStack.length - 1];
+    isApplyingHistoryRef.current = true;
+    setRedoStack((prev) => prev.slice(0, -1));
+    setUndoStack((prev) => [...prev.slice(-29), flowConfig]);
+    setFlowConfig(next);
+    lastCommittedConfigRef.current = next;
+    lastCommittedSnapshotRef.current = JSON.stringify(next);
   };
 
   const executeSaveFlow = async () => {
@@ -308,8 +350,10 @@ export const ChatbotFlowView: React.FC<ChatbotFlowViewProps> = ({
         },
       });
 
+      isApplyingHistoryRef.current = true;
       setFlowConfig(savedFlow);
-      setLastSavedFlow(savedFlow);
+      lastCommittedConfigRef.current = savedFlow;
+      lastCommittedSnapshotRef.current = JSON.stringify(savedFlow);
       onTriggerToast(`Fluxo do Chatbot para "${activeTenant.name}" salvo no banco de dados!`);
     } catch (err: any) {
       console.error(err);
@@ -355,8 +399,12 @@ export const ChatbotFlowView: React.FC<ChatbotFlowViewProps> = ({
             chatbotFlow: savedFlow,
           },
         });
+        isApplyingHistoryRef.current = true;
         setFlowConfig(savedFlow);
-        setLastSavedFlow(savedFlow);
+        lastCommittedConfigRef.current = savedFlow;
+        lastCommittedSnapshotRef.current = JSON.stringify(savedFlow);
+        setUndoStack((prev) => [...prev.slice(-29), flowConfig]);
+        setRedoStack([]);
         onTriggerToast('Padrão de fábrica restaurado e salvo no banco com sucesso!');
       } catch (err: any) {
         onTriggerToast(err?.message || 'Padrão restaurado na tela; clique em Salvar Fluxo para gravar.');
@@ -925,17 +973,28 @@ export const ChatbotFlowView: React.FC<ChatbotFlowViewProps> = ({
             {isBasicPlan ? 'Conectar WhatsApp Real (Pro)' : 'Conectar WhatsApp Real'}
           </button>
 
-          {hasUnsavedChanges && (
+          <div className="inline-flex items-center rounded-xl border border-slate-300 bg-white overflow-hidden">
             <button
               type="button"
-              onClick={handleDiscardChanges}
-              className="px-3.5 py-2 rounded-xl border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-900 text-xs font-semibold flex items-center gap-1.5 transition-all cursor-pointer"
-              title="Descartar alterações não salvas e voltar à última versão salva"
+              onClick={handleUndo}
+              disabled={undoStack.length === 0}
+              className="px-3 py-2 hover:bg-slate-50 text-slate-700 text-xs font-semibold flex items-center gap-1 transition-all cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed border-r border-slate-200"
+              title="Desfazer última alteração"
             >
               <span className="material-symbols-outlined text-sm">undo</span>
               Desfazer
             </button>
-          )}
+            <button
+              type="button"
+              onClick={handleRedo}
+              disabled={redoStack.length === 0}
+              className="px-3 py-2 hover:bg-slate-50 text-slate-700 text-xs font-semibold flex items-center gap-1 transition-all cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+              title="Refazer alteração"
+            >
+              <span className="material-symbols-outlined text-sm">redo</span>
+              Refazer
+            </button>
+          </div>
 
           <button
             type="button"
