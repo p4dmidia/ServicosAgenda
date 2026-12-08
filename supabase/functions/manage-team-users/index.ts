@@ -37,15 +37,18 @@ async function writeAuditLog(
     details?: Record<string, unknown>;
   }
 ) {
+  if (!params.tenantId) return;
   try {
     await supabaseAdmin.from('audit_logs').insert({
-      actor_user_id: params.actorUserId,
-      actor_email: params.actorEmail || null,
-      tenant_id: params.tenantId || null,
+      tenant_id: params.tenantId,
+      user_id: params.actorUserId,
       action: params.action,
-      entity_type: params.entityType,
-      entity_id: params.entityId || null,
-      details: params.details || {},
+      resource: params.entityType,
+      resource_id: params.entityId || null,
+      details: {
+        actorEmail: params.actorEmail || null,
+        ...(params.details || {}),
+      },
     });
   } catch {
     // Non-blocking audit insert

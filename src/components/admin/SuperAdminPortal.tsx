@@ -23,7 +23,9 @@ import {
   fetchAllSupportTicketsForAdmin,
   updateSupportTicketStatusForAdmin,
   updateTenantBillingInSupabase,
+  toggleTenantStatusForAdmin,
   deleteTenantInSupabase,
+  fetchGlobalAuditLogsForAdmin,
 } from '../../services/superAdminService';
 
 type AdminTab = 'empresas' | 'usuarios' | 'chamados' | 'faturamento' | 'auditoria';
@@ -94,8 +96,8 @@ export const SuperAdminPortal: React.FC = () => {
       const [remoteTenants, remoteInvoices, remoteLogs, remoteTickets] = await Promise.all([
         fetchTenantsFromSupabase(),
         fetchSaasInvoicesFromSupabase(),
-        fetchAuditLogsFromSupabase(100),
-        fetchAllSupportTicketsForAdmin(),
+        fetchGlobalAuditLogsForAdmin(100).catch(() => fetchAuditLogsFromSupabase(100)),
+        fetchAllSupportTicketsForAdmin().catch(() => []),
       ]);
       setTenants(remoteTenants);
       setInvoices(remoteInvoices);
@@ -199,15 +201,6 @@ export const SuperAdminPortal: React.FC = () => {
         trialEndsAt: trialIso,
       });
 
-      await createAuditLogInSupabase({
-        userId: user?.id,
-        tenantId: billingTenant.id,
-        action: 'UPDATE_TENANT_BILLING',
-        resource: 'tenant',
-        resourceId: billingTenant.id,
-        details: billingForm,
-      });
-
       showFeedback('success', `Plano/Trial de "${billingTenant.name}" atualizado com sucesso!`);
       setBillingTenant(null);
       await loadAllAdminData();
@@ -224,14 +217,8 @@ export const SuperAdminPortal: React.FC = () => {
     setIsDeletingTenant(true);
     try {
       await deleteTenantInSupabase(deletingTenant.id);
-      await createAuditLogInSupabase({
-        userId: user?.id,
-        action: 'DELETE_TENANT',
-        resource: 'tenant',
-        resourceId: deletingTenant.id,
-        details: { name: deletingTenant.name, slug: deletingTenant.slug },
-      });
-      showFeedback('success', `Empresa "${deletingTenant.name}" excluída do banco de dados.`);
+      setTenants((prev) => prev.filter((item) => item.id !== deletingTenant.id));
+      showFeedback('success', `Empresa "${deletingTenant.name}" excluída definitivamente do banco de dados!`);
       setDeletingTenant(null);
       await loadAllAdminData();
       await refreshTenants();
@@ -333,18 +320,10 @@ export const SuperAdminPortal: React.FC = () => {
   const handleToggleTenantStatus = async (tenant: Tenant) => {
     const nextStatus = tenant.status === 'ativo' ? 'suspenso' : 'ativo';
     try {
-      await updateTenantInSupabase(tenant.id, { status: nextStatus });
+      await toggleTenantStatusForAdmin(tenant.id, nextStatus);
       setTenants((prev) => prev.map((t) => (t.id === tenant.id ? { ...t, status: nextStatus } : t)));
-      await createAuditLogInSupabase({
-        tenantId: tenant.id,
-        userId: user?.id || null,
-        action: nextStatus === 'suspenso' ? 'SUSPEND_TENANT' : 'REACTIVATE_TENANT',
-        resource: 'tenants',
-        resourceId: tenant.id,
-        details: { name: tenant.name, previousStatus: tenant.status, nextStatus },
-      });
       showFeedback('success', `Empresa "${tenant.name}" marcada como ${nextStatus}.`);
-      fetchAuditLogsFromSupabase(100).then(setAuditLogs).catch(() => {});
+      fetchGlobalAuditLogsForAdmin(100).then(setAuditLogs).catch(() => {});
     } catch (err: any) {
       showFeedback('error', err?.message || 'Erro ao atualizar status da empresa.');
     }
