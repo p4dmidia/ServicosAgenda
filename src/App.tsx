@@ -1018,7 +1018,15 @@ function EmpresaApp() {
   const pathSegment = location.pathname.replace('/app', '').replace('/', '') || 'visao-geral';
   const currentScreen: ScreenType = (pathSegment as ScreenType) || 'visao-geral';
 
+  if (currentScreen === 'super-admin') {
+    return <Navigate to="/admin" replace />;
+  }
+
   const handleNavigate = (screen: ScreenType) => {
+    if (screen === 'super-admin') {
+      navigate('/admin');
+      return;
+    }
     navigate(`/app/${screen}`);
   };
 
