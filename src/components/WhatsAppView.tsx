@@ -832,16 +832,30 @@ export const WhatsAppView: React.FC<WhatsAppViewProps> = ({
               </div>
               <div>
                 <div className="flex items-center gap-2.5 flex-wrap">
-                  <h3 className="font-extrabold text-lg text-white">Automação de WhatsApp (Opcional)</h3>
+                  <h3 className="font-extrabold text-lg text-white">
+                    Automatize seu WhatsApp e ganhe tempo todos os dias
+                  </h3>
                   <span className="px-2.5 py-0.5 rounded-full bg-purple-400/20 text-purple-200 text-[10px] font-bold uppercase border border-purple-400/30">
-                    {isBasicPlan ? 'Recurso Plano Pro' : 'Opcional • Instância Dedicada'}
+                    {isBasicPlan ? 'Recurso Plano Pro' : 'Automação 24h • Número Próprio'}
                   </span>
                 </div>
                 <p className="text-xs text-slate-300 mt-1 max-w-2xl leading-relaxed">
-                  {isBasicPlan
-                    ? 'No seu plano atual, você já pode enviar todas as confirmações e lembretes manualmente com 1 clique pelo WhatsApp Web sem custo. Faça upgrade para o Plano Pro quando quiser ativar disparos 100% automáticos e Chatbot 24h.'
-                    : 'Conectar o QR Code para disparos 100% automáticos é totalmente opcional. Se preferir não automatizar agora, o sistema continua funcionando normalmente com envio manual pelo WhatsApp Web sem custo adicional.'}
+                  Conecte o WhatsApp da sua empresa em segundos via QR Code e coloque sua agenda no piloto automático:
                 </p>
+                <div className="flex flex-wrap gap-2 mt-2.5">
+                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/10 border border-white/10 text-[11px] font-semibold text-emerald-200">
+                    <span className="material-symbols-outlined text-xs">check_circle</span>
+                    Confirmações e lembretes automáticos (menos faltas)
+                  </span>
+                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/10 border border-white/10 text-[11px] font-semibold text-purple-200">
+                    <span className="material-symbols-outlined text-xs">smart_toy</span>
+                    Chatbot 24h respondendo clientes mesmo fora do expediente
+                  </span>
+                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/10 border border-white/10 text-[11px] font-semibold text-sky-200">
+                    <span className="material-symbols-outlined text-xs">bolt</span>
+                    Boas-vindas e reativação de clientes no piloto automático
+                  </span>
+                </div>
               </div>
             </div>
 
