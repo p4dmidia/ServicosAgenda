@@ -35,8 +35,8 @@ CREATE INDEX IF NOT EXISTS idx_tenant_members_tenant_active
 CREATE INDEX IF NOT EXISTS idx_tenant_members_user_active
   ON public.tenant_members (user_id, is_active);
 
--- Atualiza helper is_tenant_member para considerar apenas membros ativos
-CREATE OR REPLACE FUNCTION public.is_tenant_member(p_tenant_id UUID, p_user_id UUID)
+-- Atualiza helper is_tenant_member mantendo assinatura original (target_tenant_id, check_user_id)
+CREATE OR REPLACE FUNCTION public.is_tenant_member(target_tenant_id UUID, check_user_id UUID DEFAULT auth.uid())
 RETURNS BOOLEAN
 LANGUAGE sql
 STABLE
@@ -46,15 +46,15 @@ AS $$
   SELECT EXISTS (
     SELECT 1
     FROM public.tenant_members
-    WHERE tenant_id = p_tenant_id
-      AND user_id = p_user_id
+    WHERE tenant_id = target_tenant_id
+      AND user_id = check_user_id
       AND COALESCE(is_active, true) = true
   );
 $$;
 
--- Atualiza helper get_user_role_in_tenant para considerar apenas membros ativos
-CREATE OR REPLACE FUNCTION public.get_user_role_in_tenant(p_tenant_id UUID, p_user_id UUID)
-RETURNS TEXT
+-- Atualiza helper get_user_role_in_tenant mantendo assinatura original (target_tenant_id, check_user_id, RETURNS VARCHAR)
+CREATE OR REPLACE FUNCTION public.get_user_role_in_tenant(target_tenant_id UUID, check_user_id UUID DEFAULT auth.uid())
+RETURNS VARCHAR
 LANGUAGE sql
 STABLE
 SECURITY DEFINER
@@ -62,8 +62,8 @@ SET search_path = public
 AS $$
   SELECT role
   FROM public.tenant_members
-  WHERE tenant_id = p_tenant_id
-    AND user_id = p_user_id
+  WHERE tenant_id = target_tenant_id
+    AND user_id = check_user_id
     AND COALESCE(is_active, true) = true
   LIMIT 1;
 $$;
