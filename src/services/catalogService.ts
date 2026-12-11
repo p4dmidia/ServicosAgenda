@@ -11,6 +11,13 @@ function mapDbService(row: any): ServiceItem {
     duration: `${row.duration_minutes || 30} min`,
     price: Number(row.price) || 0,
     description: row.description || '',
+    pricingMode: (row.pricing_mode === 'consultation' ? 'consultation' : 'fixed'),
+    consultationModalities:
+      Array.isArray(row.consultation_modalities) && row.consultation_modalities.length > 0
+        ? row.consultation_modalities
+        : ['presencial'],
+    consultationFee: Number(row.consultation_fee) || 0,
+    onlineMeetingUrl: row.online_meeting_url || undefined,
   };
 }
 
@@ -73,7 +80,7 @@ export async function createServiceInSupabase(
 ): Promise<ServiceItem> {
   const durationNum = parseInt(service.duration?.replace(/\D/g, '') || '30', 10) || 30;
 
-  const payload = {
+  const basePayload = {
     tenant_id: tenantId,
     name: service.name.trim(),
     category: service.category?.trim() || 'Geral',
@@ -83,11 +90,32 @@ export async function createServiceInSupabase(
     is_active: true,
   };
 
-  const { data, error } = await supabase
+  const extendedPayload = {
+    ...basePayload,
+    pricing_mode: service.pricingMode || 'fixed',
+    consultation_modalities:
+      service.consultationModalities && service.consultationModalities.length > 0
+        ? service.consultationModalities
+        : ['presencial'],
+    consultation_fee: Number(service.consultationFee) || 0,
+    online_meeting_url: service.onlineMeetingUrl?.trim() || null,
+  };
+
+  let { data, error } = await supabase
     .from('services')
-    .insert(payload)
+    .insert(extendedPayload)
     .select()
     .single();
+
+  if (error && (error.code === '42703' || error.message?.includes('does not exist'))) {
+    const fallback = await supabase
+      .from('services')
+      .insert(basePayload)
+      .select()
+      .single();
+    data = fallback.data;
+    error = fallback.error;
+  }
 
   if (error || !data) {
     console.error('Erro ao salvar serviço no Supabase:', error);
@@ -109,22 +137,48 @@ export async function updateServiceInSupabase(
     ? parseInt(service.duration.replace(/\D/g, '') || '30', 10) || 30
     : undefined;
 
-  const payload: Database['public']['Tables']['services']['Update'] = {
+  const basePayload: Database['public']['Tables']['services']['Update'] = {
     updated_at: new Date().toISOString(),
   };
 
-  if (service.name !== undefined) payload.name = service.name.trim();
-  if (service.category !== undefined) payload.category = service.category.trim();
-  if (service.price !== undefined) payload.price = Number(service.price) || 0;
-  if (service.description !== undefined) payload.description = service.description.trim();
-  if (durationNum !== undefined) payload.duration_minutes = durationNum;
+  if (service.name !== undefined) basePayload.name = service.name.trim();
+  if (service.category !== undefined) basePayload.category = service.category.trim();
+  if (service.price !== undefined) basePayload.price = Number(service.price) || 0;
+  if (service.description !== undefined) basePayload.description = service.description.trim();
+  if (durationNum !== undefined) basePayload.duration_minutes = durationNum;
 
-  const { data, error } = await supabase
+  const extendedPayload: Database['public']['Tables']['services']['Update'] = {
+    ...basePayload,
+  };
+  if (service.pricingMode !== undefined) extendedPayload.pricing_mode = service.pricingMode;
+  if (service.consultationModalities !== undefined) {
+    extendedPayload.consultation_modalities =
+      service.consultationModalities.length > 0 ? service.consultationModalities : ['presencial'];
+  }
+  if (service.consultationFee !== undefined) {
+    extendedPayload.consultation_fee = Number(service.consultationFee) || 0;
+  }
+  if (service.onlineMeetingUrl !== undefined) {
+    extendedPayload.online_meeting_url = service.onlineMeetingUrl.trim() || null;
+  }
+
+  let { data, error } = await supabase
     .from('services')
-    .update(payload)
+    .update(extendedPayload)
     .eq('id', id)
     .select()
     .single();
+
+  if (error && (error.code === '42703' || error.message?.includes('does not exist'))) {
+    const fallback = await supabase
+      .from('services')
+      .update(basePayload)
+      .eq('id', id)
+      .select()
+      .single();
+    data = fallback.data;
+    error = fallback.error;
+  }
 
   if (error || !data) {
     console.error('Erro ao atualizar serviço no Supabase:', error);

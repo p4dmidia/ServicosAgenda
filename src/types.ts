@@ -65,9 +65,15 @@ export type AppointmentStatus =
   | 'CANCELADO'
   | 'NAO_COMPARECEU';
 
+export type PricingMode = 'fixed' | 'consultation';
+export type BookingModality = 'presencial' | 'online';
+
 export interface TenantSettings {
   allowSignalBooking: boolean;
   signalAmount: number;
+  defaultPricingMode?: PricingMode;
+  defaultConsultationModalities?: BookingModality[];
+  defaultMeetingUrl?: string;
   depositType?: 'percentage' | 'fixed' | 'none';
   depositPercentage?: number;
   depositFixedAmount?: number;
@@ -188,6 +194,9 @@ export interface Appointment {
   duration?: string;
   date?: string;
   notes?: string;
+  bookingModality?: BookingModality;
+  meetingUrl?: string;
+  isConsultation?: boolean;
 }
 
 export interface Professional {
@@ -231,6 +240,10 @@ export interface ServiceItem {
   duration: string;
   price: number;
   description: string;
+  pricingMode?: PricingMode;
+  consultationModalities?: BookingModality[];
+  consultationFee?: number;
+  onlineMeetingUrl?: string;
 }
 
 export type Service = ServiceItem;

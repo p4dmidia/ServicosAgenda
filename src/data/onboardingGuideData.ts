@@ -100,15 +100,32 @@ export const ONBOARDING_GUIDE_STEPS: OnboardingGuideStep[] = [
     whyOrderMatters:
       'É o 1º cadastro recomendado porque o endereço, os horários de atendimento e a identidade visual aparecem automaticamente no link de agendamento online e nas mensagens enviadas aos clientes.',
     whatToFill: [
-      'Aba Geral: confira o nome do estabelecimento, endereço completo e WhatsApp de contato.',
-      'Identidade Visual: envie a logo da sua empresa e escolha a cor principal da marca.',
-      'Horários & Funcionamento: marque os dias em que você atende e informe o horário de abertura e fechamento.',
+      'Aba Dados da Empresa: confira o nome do estabelecimento, endereço completo, WhatsApp, logo e cor da marca.',
+      'Aba Regras da Agenda: marque os dias e horários de atendimento e escolha o Modelo de Venda da unidade: "Preço Visível" (ex.: barbearia/salão) ou "Venda Consultiva / Sob Consulta" (avaliação presencial ou online via Google Meet para passar orçamento).',
+      'Se usar Venda Consultiva, marque as modalidades aceitas (Presencial e/ou Online via Google Meet) e opcionalmente informe seu link padrão do Google Meet.',
       'Clique em Salvar Alterações antes de continuar.',
     ],
     proTip:
-      'Manter o endereço e o WhatsApp preenchidos garante que o cliente receba a localização certa e consiga falar com você no portal.',
+      'Empresas com serviços mistos podem deixar o padrão da unidade como "Preço Visível" e ativar "Sob Consulta / Avaliação" apenas em procedimentos específicos na tela de Serviços.',
     actionButtonLabel: 'Preencher Configurações',
-    keywords: ['configuracoes', 'empresa', 'logo', 'horario', 'endereco', 'cor', 'funcionamento', 'dias'],
+    keywords: [
+      'configuracoes',
+      'empresa',
+      'logo',
+      'horario',
+      'endereco',
+      'cor',
+      'funcionamento',
+      'dias',
+      'venda consultiva',
+      'sob consulta',
+      'avaliacao',
+      'orcamento',
+      'ocultar preco',
+      'meet',
+      'online',
+      'presencial',
+    ],
     checkCompletion: ({ tenant }) => {
       const hasAddress = Boolean(tenant?.address && tenant.address.trim().length > 3 && tenant.address !== 'Endereço Principal');
       const hasPhone = Boolean(tenant?.ownerPhone || tenant?.settings?.whatsapp);
@@ -133,15 +150,31 @@ export const ONBOARDING_GUIDE_STEPS: OnboardingGuideStep[] = [
     whyOrderMatters:
       'Cadastre os serviços antes de criar agendamentos: a duração de cada serviço controla o bloqueio automático de horários na agenda e no link público.',
     whatToFill: [
-      'Clique em "+ Novo Serviço".',
-      'Informe o Nome do procedimento (ex.: Limpeza de Pele, Corte + Barba).',
-      'Defina o Valor (R$), a Duração em minutos (ex.: 45 min) e a Categoria.',
-      'Repita para os principais serviços que seus clientes costumam agendar.',
+      'Clique em "+ Novo Serviço" e informe o Nome do procedimento (ex.: Limpeza de Pele, Corte + Barba, Harmonização Facial).',
+      'Escolha o Modo de Exibição no Agendamento Online: "Preço Visível (R$)" para agendamento direto ou "Sob Consulta / Avaliação" para ocultar o valor e o cliente agendar uma consulta de orçamento.',
+      'No modo Sob Consulta, escolha se a avaliação pode ser Presencial, Online (Google Meet) ou ambos, defina a taxa de avaliação (R$ 0 para gratuita) e o link da sala Meet (opcional).',
+      'Defina a Duração em minutos e a Categoria, depois salve e repita para os principais serviços.',
     ],
     proTip:
-      'Serviços com duração bem definida evitam choques de horário e atrasos na recepção.',
+      'Ideal para clínicas de estética ou negócios híbridos: você pode mostrar o preço em serviços simples e usar "Sob Consulta / Avaliação" nos procedimentos de maior valor que exigem orçamento personalizado.',
     actionButtonLabel: 'Cadastrar Serviços',
-    keywords: ['servicos', 'procedimentos', 'precos', 'catalogo', 'duracao', 'valor', 'categoria'],
+    keywords: [
+      'servicos',
+      'procedimentos',
+      'precos',
+      'catalogo',
+      'duracao',
+      'valor',
+      'categoria',
+      'sob consulta',
+      'avaliacao',
+      'orcamento',
+      'ocultar preco',
+      'venda consultiva',
+      'meet',
+      'online',
+      'presencial',
+    ],
     checkCompletion: ({ servicesCount }) => ({
       done: servicesCount > 0,
       label: servicesCount > 0 ? `${servicesCount} serviço(s) cadastrado(s)` : 'Nenhum serviço cadastrado',
@@ -191,15 +224,29 @@ export const ONBOARDING_GUIDE_STEPS: OnboardingGuideStep[] = [
     whyOrderMatters:
       'Agora que você já configurou a empresa, os serviços e os profissionais, já pode testar o link público e colocar na bio do Instagram e no WhatsApp.',
     whatToFill: [
-      'Copie o Link Público de Agendamento exibido na tela.',
-      'Use a aba "Prévia do Cliente" para testar exatamente como seu cliente vê os serviços e horários disponíveis.',
-      'Se quiser cobrar sinal antecipado via Pix na reserva, ative essa opção aqui ou em Gateway & Pix.',
+      'Copie o Link Público de Agendamento exibido na tela e coloque na bio do Instagram e no WhatsApp.',
+      'Use a aba "Prévia do Cliente" para testar exatamente como seu cliente vê os serviços, preços (ou o modo "Sob Consulta / Avaliação" com escolha entre Presencial e Online via Google Meet) e horários disponíveis.',
+      'Se quiser cobrar sinal antecipado via Pix na reserva, ative essa opção aqui ou em Gateway & Pix (em avaliações gratuitas o Pix de sinal é pulado automaticamente).',
       'Baixe ou imprima o QR Code para deixar na recepção.',
     ],
     proTip:
-      'Horários já ocupados na Agenda são bloqueados automaticamente no link público — sem risco de agendamento duplicado.',
+      'Horários já ocupados na Agenda são bloqueados automaticamente no link público — e nos serviços em Venda Consultiva, o cliente escolhe se prefere avaliação Presencial ou Online (Meet) direto no agendamento.',
     actionButtonLabel: 'Ver Link & Prévia',
-    keywords: ['link', 'agendamento online', 'qr code', 'instagram', 'bio', 'publico', 'reservar'],
+    keywords: [
+      'link',
+      'agendamento online',
+      'qr code',
+      'instagram',
+      'bio',
+      'publico',
+      'reservar',
+      'avaliacao',
+      'sob consulta',
+      'orcamento',
+      'meet',
+      'online',
+      'presencial',
+    ],
     checkCompletion: ({ servicesCount, professionalsCount }) => {
       const done = servicesCount > 0 && professionalsCount > 0;
       return {
@@ -222,14 +269,29 @@ export const ONBOARDING_GUIDE_STEPS: OnboardingGuideStep[] = [
     whyOrderMatters:
       'É a tela que você mais vai usar no dia a dia para confirmar presença, concluir atendimentos, remarcar ou bloquear horários de folga/almoço.',
     whatToFill: [
-      'Clique em "+ Novo Agendamento" (ou direto em um horário livre na grade) para registrar um atendimento manual.',
-      'Clique sobre um agendamento para mudar o status (Confirmado, Em Atendimento, Concluído, Cancelado ou Não Compareceu).',
+      'Clique em "+ Novo Agendamento" para registrar um atendimento manual na grade.',
+      'Clique nos botões do cartão para marcar como "Concluir", "Cancelar" ou "Não compareceu".',
+      'Agendamentos de Venda Consultiva aparecem identificados com o selo "Avaliação • Presencial" ou "Avaliação • Online (Meet)" — nas consultas online, use os botões "Abrir Meet" e "Enviar link Meet" pelo WhatsApp em 1 clique.',
       'Use o botão "Bloquear Horário" quando um profissional precisar ausentar-se em algum período.',
     ],
     proTip:
-      'Sempre marque o atendimento como "Concluído" ao finalizar — isso alimenta seus relatórios reais e o financeiro.',
+      'Sempre marque o atendimento como "Concluído" ao finalizar — isso alimenta seus relatórios reais, o histórico do cliente e o financeiro.',
     actionButtonLabel: 'Abrir Agenda',
-    keywords: ['agenda', 'horarios', 'calendario', 'bloquear', 'agendar', 'status', 'no-show', 'faltou'],
+    keywords: [
+      'agenda',
+      'horarios',
+      'calendario',
+      'bloquear',
+      'agendar',
+      'status',
+      'no-show',
+      'faltou',
+      'avaliacao',
+      'meet',
+      'online',
+      'presencial',
+      'venda consultiva',
+    ],
     checkCompletion: ({ appointmentsCount }) => ({
       done: appointmentsCount > 0,
       label:

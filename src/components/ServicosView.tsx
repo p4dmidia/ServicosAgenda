@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { ServiceItem } from '../types';
+import { BookingModality, PricingMode, ServiceItem } from '../types';
 import { useTenant } from '../context/TenantContext';
 
 interface ServicosViewProps {
@@ -28,9 +28,22 @@ export const ServicosView: React.FC<ServicosViewProps> = ({
   const [duration, setDuration] = useState('30 min');
   const [price, setPrice] = useState('');
   const [description, setDescription] = useState('');
+  const [pricingMode, setPricingMode] = useState<PricingMode>('fixed');
+  const [consultationModalities, setConsultationModalities] = useState<BookingModality[]>(['presencial', 'online']);
+  const [consultationFee, setConsultationFee] = useState('0');
+  const [onlineMeetingUrl, setOnlineMeetingUrl] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const categories = ['Geral', 'Cabelo', 'Barba', 'Facial', 'Corporal', 'Estética Avançada', 'Combos', 'Tratamentos'];
+
+  const toggleModality = (mod: BookingModality) => {
+    setConsultationModalities((prev) => {
+      if (prev.includes(mod)) {
+        return prev.length > 1 ? prev.filter((m) => m !== mod) : prev;
+      }
+      return [...prev, mod];
+    });
+  };
 
   const openCreateModal = () => {
     setEditingService(null);
@@ -39,6 +52,15 @@ export const ServicosView: React.FC<ServicosViewProps> = ({
     setDuration('30 min');
     setPrice('');
     setDescription('');
+    setPricingMode(activeTenant?.settings?.defaultPricingMode || 'fixed');
+    setConsultationModalities(
+      activeTenant?.settings?.defaultConsultationModalities &&
+        activeTenant.settings.defaultConsultationModalities.length > 0
+        ? activeTenant.settings.defaultConsultationModalities
+        : ['presencial', 'online']
+    );
+    setConsultationFee('0');
+    setOnlineMeetingUrl(activeTenant?.settings?.defaultMeetingUrl || '');
     setIsModalOpen(true);
   };
 
@@ -49,35 +71,54 @@ export const ServicosView: React.FC<ServicosViewProps> = ({
     setDuration(srv.duration || '30 min');
     setPrice(String(srv.price || ''));
     setDescription(srv.description || '');
+    setPricingMode(srv.pricingMode || 'fixed');
+    setConsultationModalities(
+      srv.consultationModalities && srv.consultationModalities.length > 0
+        ? srv.consultationModalities
+        : ['presencial']
+    );
+    setConsultationFee(String(srv.consultationFee ?? 0));
+    setOnlineMeetingUrl(srv.onlineMeetingUrl || '');
     setIsModalOpen(true);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.trim() || !price) return;
+    if (!name.trim()) return;
+    if (pricingMode === 'fixed' && !price) return;
+
+    const parsedPrice =
+      pricingMode === 'consultation'
+        ? parseFloat(consultationFee.replace(',', '.')) || 0
+        : parseFloat(price.replace(',', '.')) || 0;
+
+    const payload: Omit<ServiceItem, 'id' | 'tenantId'> = {
+      name: name.trim(),
+      category: category.trim() || 'Geral',
+      duration: duration.trim() || '30 min',
+      price: parsedPrice,
+      description: description.trim() || '',
+      pricingMode,
+      consultationModalities:
+        pricingMode === 'consultation' ? consultationModalities : ['presencial'],
+      consultationFee:
+        pricingMode === 'consultation' ? parseFloat(consultationFee.replace(',', '.')) || 0 : 0,
+      onlineMeetingUrl:
+        pricingMode === 'consultation' && consultationModalities.includes('online')
+          ? onlineMeetingUrl.trim() || undefined
+          : undefined,
+    };
 
     setIsSubmitting(true);
     try {
       if (editingService) {
         if (onUpdateService) {
-          await onUpdateService(editingService.id, {
-            name: name.trim(),
-            category: category.trim() || 'Geral',
-            duration: duration.trim() || '30 min',
-            price: parseFloat(price.replace(',', '.')) || 0,
-            description: description.trim() || '',
-          });
+          await onUpdateService(editingService.id, payload);
         }
         onTriggerToast(`Serviço ${name} atualizado com sucesso!`);
       } else {
         if (onAddService) {
-          await onAddService({
-            name: name.trim(),
-            category: category.trim() || 'Geral',
-            duration: duration.trim() || '30 min',
-            price: parseFloat(price.replace(',', '.')) || 0,
-            description: description.trim() || '',
-          });
+          await onAddService(payload);
         }
         onTriggerToast(`Serviço ${name} cadastrado no banco de dados!`);
       }
@@ -189,19 +230,44 @@ export const ServicosView: React.FC<ServicosViewProps> = ({
                 </p>
               </div>
 
-              <div className="pt-4 mt-4 border-t border-[#eaedff] flex items-center justify-between">
+              <div className="pt-4 mt-4 border-t border-[#eaedff] flex items-center justify-between gap-2">
                 <div>
-                  <span className="text-[0.6875rem] text-[#7b7487] block">Valor base</span>
-                  <span className="text-lg font-bold text-[#131b2e]">
-                    R$ {srv.price.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
-                  </span>
+                  {srv.pricingMode === 'consultation' ? (
+                    <>
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-purple-50 text-[#630ed4] border border-purple-200 text-[10px] font-bold">
+                        Sob consulta / Avaliação
+                      </span>
+                      <div className="flex flex-wrap items-center gap-1 mt-1 text-[10px] font-semibold text-[#4a4455]">
+                        {(srv.consultationModalities || ['presencial']).includes('presencial') && (
+                          <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700">Presencial</span>
+                        )}
+                        {(srv.consultationModalities || []).includes('online') && (
+                          <span className="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700">Online (Meet)</span>
+                        )}
+                        {(srv.consultationFee || 0) > 0 ? (
+                          <span className="text-[#131b2e]">
+                            • Taxa R$ {(srv.consultationFee || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                          </span>
+                        ) : (
+                          <span className="text-emerald-700">• Avaliação gratuita</span>
+                        )}
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <span className="text-[0.6875rem] text-[#7b7487] block">Valor base</span>
+                      <span className="text-lg font-bold text-[#131b2e]">
+                        R$ {srv.price.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                      </span>
+                    </>
+                  )}
                 </div>
 
                 <button
                   onClick={onOpenNewAppointment}
-                  className="px-3.5 py-1.5 rounded-lg bg-[#7c3aed] hover:bg-[#630ed4] text-white text-xs font-semibold shadow-xs transition-colors cursor-pointer"
+                  className="px-3.5 py-1.5 rounded-lg bg-[#7c3aed] hover:bg-[#630ed4] text-white text-xs font-semibold shadow-xs transition-colors cursor-pointer shrink-0"
                 >
-                  Agendar
+                  {srv.pricingMode === 'consultation' ? 'Agendar avaliação' : 'Agendar'}
                 </button>
               </div>
             </div>
@@ -216,7 +282,7 @@ export const ServicosView: React.FC<ServicosViewProps> = ({
           onClick={() => setIsModalOpen(false)}
         >
           <div
-            className="bg-white rounded-2xl w-full max-w-md shadow-2xl border border-[#eaedff] overflow-hidden animate-in zoom-in-95 duration-200"
+            className="bg-white rounded-2xl w-full max-w-lg shadow-2xl border border-[#eaedff] overflow-hidden animate-in zoom-in-95 duration-200 max-h-[92vh] flex flex-col"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="p-5 bg-[#f2f3ff] border-b border-[#eaedff] flex items-center justify-between">
@@ -241,7 +307,7 @@ export const ServicosView: React.FC<ServicosViewProps> = ({
               </button>
             </div>
 
-            <form onSubmit={handleSubmit} className="p-5 flex flex-col gap-4">
+            <form onSubmit={handleSubmit} className="p-5 flex flex-col gap-4 overflow-y-auto flex-1">
               <div>
                 <label className="text-xs font-semibold text-[#131b2e] block mb-1">
                   Nome do Procedimento / Serviço *
@@ -292,19 +358,125 @@ export const ServicosView: React.FC<ServicosViewProps> = ({
                 </div>
               </div>
 
-              <div>
-                <label className="text-xs font-semibold text-[#131b2e] block mb-1">
-                  Preço (R$) *
+              {/* Modo de Precificação: Preço Visível vs Sob Consulta / Avaliação */}
+              <div className="p-3.5 rounded-xl bg-[#f8f9ff] border border-[#eaedff] space-y-3">
+                <label className="text-xs font-bold text-[#131b2e] block">
+                  Como exibir no Agendamento Online?
                 </label>
-                <input
-                  type="number"
-                  step="0.01"
-                  required
-                  value={price}
-                  onChange={(e) => setPrice(e.target.value)}
-                  placeholder="Ex: 65.00"
-                  className="w-full h-10 px-3 rounded-lg border border-[#cbd5e1] text-sm text-[#131b2e] focus:outline-none focus:border-[#7c3aed]"
-                />
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setPricingMode('fixed')}
+                    className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
+                      pricingMode === 'fixed'
+                        ? 'bg-[#7c3aed] text-white border-[#7c3aed] shadow-xs'
+                        : 'bg-white text-[#131b2e] border-[#cbd5e1] hover:border-[#7c3aed]'
+                    }`}
+                  >
+                    <p className="text-xs font-bold">Preço Visível (R$)</p>
+                    <p className={`text-[10px] mt-0.5 ${pricingMode === 'fixed' ? 'text-purple-100' : 'text-[#7b7487]'}`}>
+                      Agendamento direto
+                    </p>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setPricingMode('consultation')}
+                    className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
+                      pricingMode === 'consultation'
+                        ? 'bg-[#7c3aed] text-white border-[#7c3aed] shadow-xs'
+                        : 'bg-white text-[#131b2e] border-[#cbd5e1] hover:border-[#7c3aed]'
+                    }`}
+                  >
+                    <p className="text-xs font-bold">Sob Consulta / Avaliação</p>
+                    <p className={`text-[10px] mt-0.5 ${pricingMode === 'consultation' ? 'text-purple-100' : 'text-[#7b7487]'}`}>
+                      Orçamento na consulta
+                    </p>
+                  </button>
+                </div>
+
+                {pricingMode === 'fixed' ? (
+                  <div>
+                    <label className="text-xs font-semibold text-[#131b2e] block mb-1">
+                      Preço (R$) *
+                    </label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      required
+                      value={price}
+                      onChange={(e) => setPrice(e.target.value)}
+                      placeholder="Ex: 65.00"
+                      className="w-full h-10 px-3 rounded-lg border border-[#cbd5e1] bg-white text-sm text-[#131b2e] focus:outline-none focus:border-[#7c3aed]"
+                    />
+                  </div>
+                ) : (
+                  <div className="space-y-3 pt-1">
+                    <div>
+                      <span className="text-xs font-semibold text-[#131b2e] block mb-1.5">
+                        Modalidades aceitas na consulta de avaliação:
+                      </span>
+                      <div className="flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          onClick={() => toggleModality('presencial')}
+                          className={`px-3 py-1.5 rounded-lg text-xs font-bold border flex items-center gap-1.5 cursor-pointer ${
+                            consultationModalities.includes('presencial')
+                              ? 'bg-purple-100 text-[#630ed4] border-purple-300'
+                              : 'bg-white text-slate-500 border-slate-200'
+                          }`}
+                        >
+                          <span className="material-symbols-outlined text-sm">storefront</span>
+                          Presencial
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => toggleModality('online')}
+                          className={`px-3 py-1.5 rounded-lg text-xs font-bold border flex items-center gap-1.5 cursor-pointer ${
+                            consultationModalities.includes('online')
+                              ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
+                              : 'bg-white text-slate-500 border-slate-200'
+                          }`}
+                        >
+                          <span className="material-symbols-outlined text-sm">videocam</span>
+                          Online (Google Meet)
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <div>
+                        <label className="text-xs font-semibold text-[#131b2e] block mb-1">
+                          Taxa de Avaliação (R$ 0 = Gratuita)
+                        </label>
+                        <input
+                          type="number"
+                          step="0.01"
+                          min="0"
+                          value={consultationFee}
+                          onChange={(e) => setConsultationFee(e.target.value)}
+                          placeholder="0.00"
+                          className="w-full h-9 px-3 rounded-lg border border-[#cbd5e1] bg-white text-xs text-[#131b2e] focus:outline-none focus:border-[#7c3aed]"
+                        />
+                      </div>
+
+                      {consultationModalities.includes('online') && (
+                        <div>
+                          <label className="text-xs font-semibold text-[#131b2e] block mb-1">
+                            Link Google Meet (Opcional)
+                          </label>
+                          <input
+                            type="url"
+                            value={onlineMeetingUrl}
+                            onChange={(e) => setOnlineMeetingUrl(e.target.value)}
+                            placeholder="https://meet.google.com/..."
+                            className="w-full h-9 px-3 rounded-lg border border-[#cbd5e1] bg-white text-xs text-[#131b2e] focus:outline-none focus:border-[#7c3aed]"
+                          />
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
               </div>
 
               <div>

@@ -40,6 +40,15 @@ export function mapDbAppointmentToAppAppointment(row: any): Appointment {
     price: Number(row.price) || 0,
     duration: row.duration_minutes ? `${row.duration_minutes} min` : '45 min',
     notes: row.notes || undefined,
+    bookingModality:
+      row.booking_modality === 'online' ||
+      (typeof row.notes === 'string' && row.notes.includes('[Online / Meet]'))
+        ? 'online'
+        : 'presencial',
+    meetingUrl: row.meeting_url || undefined,
+    isConsultation:
+      Boolean(row.is_consultation) ||
+      (typeof row.notes === 'string' && row.notes.includes('[Avaliação')),
   };
 }
 
@@ -363,11 +372,28 @@ export async function createAppointmentInSupabase(
   if (resolvedServiceId) payload.service_id = resolvedServiceId;
   if (appointment.notes) payload.notes = appointment.notes;
 
-  const { data, error } = await supabase
+  const extendedPayload: any = {
+    ...payload,
+    booking_modality: appointment.bookingModality || 'presencial',
+    meeting_url: appointment.meetingUrl || null,
+    is_consultation: Boolean(appointment.isConsultation),
+  };
+
+  let { data, error } = await supabase
     .from('appointments')
-    .insert(payload)
+    .insert(extendedPayload)
     .select()
     .single();
+
+  if (error && (error.code === '42703' || error.message?.includes('does not exist'))) {
+    const fallback = await supabase
+      .from('appointments')
+      .insert(payload)
+      .select()
+      .single();
+    data = fallback.data;
+    error = fallback.error;
+  }
 
   if (error) {
     if (error.code === '23P01' || error.message?.includes('overlap')) {

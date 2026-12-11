@@ -238,6 +238,45 @@ export const AgendaView: React.FC<AgendaViewProps> = ({
     }
   };
 
+  const resolveMeetUrl = (apt: Appointment): string => {
+    const direct = (apt.meetingUrl || '').trim();
+    if (direct) return direct;
+    const tenantDefault = (activeTenant?.settings?.defaultMeetingUrl || '').trim();
+    if (tenantDefault) return tenantDefault;
+    return 'https://meet.new';
+  };
+
+  const handleOpenMeet = (apt: Appointment) => {
+    const url = resolveMeetUrl(apt);
+    const normalized = /^https?:\/\//i.test(url) ? url : `https://${url}`;
+    window.open(normalized, '_blank', 'noopener,noreferrer');
+  };
+
+  const handleSendMeetWhatsApp = (apt: Appointment) => {
+    const meetUrl = (apt.meetingUrl || activeTenant?.settings?.defaultMeetingUrl || '').trim();
+    const formattedDate = apt.date
+      ? normalizeToIsoDate(apt.date).split('-').reverse().join('/')
+      : currentDateObj.day;
+    const clinicName = activeTenant?.name || 'nossa equipe';
+    const text = meetUrl
+      ? `Olá, ${apt.clientName}! Tudo bem? Segue o link da sua consulta de avaliação online (${apt.service}) com ${clinicName} no dia ${formattedDate} às ${apt.time}:\n\n${meetUrl}\n\nTe aguardamos lá!`
+      : `Olá, ${apt.clientName}! Tudo bem? Confirmando sua consulta de avaliação online (${apt.service}) com ${clinicName} no dia ${formattedDate} às ${apt.time}. Em instantes enviaremos o link da sala do Google Meet!`;
+
+    const digits = (apt.clientPhone || '').replace(/\D/g, '');
+    if (digits.length >= 10) {
+      const phoneWithDdi = digits.startsWith('55') ? digits : `55${digits}`;
+      window.open(
+        `https://wa.me/${phoneWithDdi}?text=${encodeURIComponent(text)}`,
+        '_blank',
+        'noopener,noreferrer'
+      );
+      onTriggerToast('Mensagem com link do Google Meet aberta no WhatsApp!');
+    } else {
+      navigator.clipboard?.writeText(text).catch(() => {});
+      onTriggerToast('Cliente sem telefone válido. Mensagem copiada para a área de transferência!');
+    }
+  };
+
   const handleSaveBlock = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!activeTenant?.id) return;
@@ -665,8 +704,54 @@ export const AgendaView: React.FC<AgendaViewProps> = ({
                                 {apt.clientName}
                               </h4>
                               <p className="text-xs text-[#4a4455] mt-0.5">{apt.service}</p>
-                              <p className="text-[0.6875rem] text-slate-400 mt-0.5">R$ {Number(apt.price).toFixed(2)} • {apt.duration || '30 min'}</p>
+
+                              {(apt.isConsultation || apt.bookingModality === 'online') && (
+                                <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
+                                  {apt.bookingModality === 'online' ? (
+                                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[0.625rem] font-bold bg-sky-100 text-sky-800 border border-sky-200">
+                                      <span className="material-symbols-outlined text-[0.75rem]">videocam</span>
+                                      Avaliação • Online (Meet)
+                                    </span>
+                                  ) : (
+                                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[0.625rem] font-bold bg-purple-100 text-purple-800 border border-purple-200">
+                                      <span className="material-symbols-outlined text-[0.75rem]">storefront</span>
+                                      Avaliação • Presencial
+                                    </span>
+                                  )}
+                                </div>
+                              )}
+
+                              <p className="text-[0.6875rem] text-slate-400 mt-1">
+                                {apt.isConsultation
+                                  ? Number(apt.price) > 0
+                                    ? `Taxa avaliação R$ ${Number(apt.price).toFixed(2)} • ${apt.duration || '30 min'}`
+                                    : `Avaliação Gratuita • ${apt.duration || '30 min'}`
+                                  : `R$ ${Number(apt.price).toFixed(2)} • ${apt.duration || '30 min'}`}
+                              </p>
                             </div>
+
+                            {apt.bookingModality === 'online' && !isCancelled && (
+                              <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                                <button
+                                  type="button"
+                                  onClick={() => handleOpenMeet(apt)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-sky-50 hover:bg-sky-100 text-sky-800 border border-sky-200 font-bold text-[0.6875rem] transition-colors cursor-pointer"
+                                  title="Abrir sala do Google Meet"
+                                >
+                                  <span className="material-symbols-outlined text-[0.875rem]">videocam</span>
+                                  Abrir Meet
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleSendMeetWhatsApp(apt)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 font-bold text-[0.6875rem] transition-colors cursor-pointer"
+                                  title="Enviar link da sala do Google Meet pelo WhatsApp"
+                                >
+                                  <span className="material-symbols-outlined text-[0.875rem]">send</span>
+                                  Enviar link Meet
+                                </button>
+                              </div>
+                            )}
 
                             {/* Quick Actions Footer */}
                             <div className="flex items-center justify-between pt-2 border-t border-[#eaedff] text-xs">
@@ -796,9 +881,27 @@ export const AgendaView: React.FC<AgendaViewProps> = ({
                             {apt.clientName}
                           </span>
                           <span className="text-[0.6875rem] text-[#4a4455] truncate">{apt.service}</span>
+                          {(apt.isConsultation || apt.bookingModality === 'online') && (
+                            <span
+                              className={`inline-flex items-center gap-1 self-start px-1.5 py-0.5 rounded text-[0.5625rem] font-bold ${
+                                apt.bookingModality === 'online'
+                                  ? 'bg-sky-100 text-sky-800'
+                                  : 'bg-purple-100 text-purple-800'
+                              }`}
+                            >
+                              <span className="material-symbols-outlined text-[0.6875rem]">
+                                {apt.bookingModality === 'online' ? 'videocam' : 'storefront'}
+                              </span>
+                              {apt.bookingModality === 'online' ? 'Meet Online' : 'Avaliação'}
+                            </span>
+                          )}
                           <div className="flex items-center justify-between pt-1 border-t border-slate-100 text-[0.625rem] text-slate-400">
                             <span>{apt.professional?.split(' ')[0] || 'Prof.'}</span>
-                            <span className="font-semibold text-slate-700">R$ {Number(apt.price).toFixed(2)}</span>
+                            <span className="font-semibold text-slate-700">
+                              {apt.isConsultation && Number(apt.price) === 0
+                                ? 'Avaliação'
+                                : `R$ ${Number(apt.price).toFixed(2)}`}
+                            </span>
                           </div>
                         </div>
                       );

@@ -188,6 +188,10 @@ export interface Database {
           duration_minutes: number;
           price: number;
           description: string | null;
+          pricing_mode: string | null;
+          consultation_modalities: string[] | null;
+          consultation_fee: number | null;
+          online_meeting_url: string | null;
           is_active: boolean;
           created_at: string;
           updated_at: string;
@@ -200,6 +204,10 @@ export interface Database {
           duration_minutes?: number;
           price?: number;
           description?: string | null;
+          pricing_mode?: string | null;
+          consultation_modalities?: string[] | null;
+          consultation_fee?: number | null;
+          online_meeting_url?: string | null;
           is_active?: boolean;
           created_at?: string;
           updated_at?: string;
@@ -212,6 +220,10 @@ export interface Database {
           duration_minutes?: number;
           price?: number;
           description?: string | null;
+          pricing_mode?: string | null;
+          consultation_modalities?: string[] | null;
+          consultation_fee?: number | null;
+          online_meeting_url?: string | null;
           is_active?: boolean;
           created_at?: string;
           updated_at?: string;

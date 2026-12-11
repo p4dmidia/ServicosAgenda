@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useTenant } from '../context/TenantContext';
 import { useAuth } from '../context/AuthContext';
-import { Professional } from '../types';
+import { BookingModality, PricingMode, Professional } from '../types';
 import { fetchProfessionalsFromSupabase } from '../services/catalogService';
 import { ContractModal } from './auth/ContractModal';
 import { TeamUsersManager } from './TeamUsersManager';
@@ -86,6 +86,17 @@ export const ConfiguracoesView: React.FC<ConfiguracoesViewProps> = ({ onTriggerT
   const [isUploadingLogo, setIsUploadingLogo] = useState(false);
   const [isContractModalOpen, setIsContractModalOpen] = useState(false);
   const [professionals, setProfessionals] = useState<Professional[]>([]);
+
+  // Consultative / Direct Pricing Mode defaults for the unit
+  const [defaultPricingMode, setDefaultPricingMode] = useState<PricingMode>(
+    activeTenant?.settings?.defaultPricingMode || 'fixed'
+  );
+  const [defaultConsultationModalities, setDefaultConsultationModalities] = useState<BookingModality[]>(
+    activeTenant?.settings?.defaultConsultationModalities || ['presencial', 'online']
+  );
+  const [defaultMeetingUrl, setDefaultMeetingUrl] = useState<string>(
+    activeTenant?.settings?.defaultMeetingUrl || ''
+  );
 
   // Per-professional customization state (Agenda)
   const [agendaScope, setAgendaScope] = useState<'unit' | string>('unit');
@@ -345,6 +356,9 @@ export const ConfiguracoesView: React.FC<ConfiguracoesViewProps> = ({ onTriggerT
           intervalMinutes: Number(intervalMinutes),
           minAdvanceHours: Number(minAdvanceHours),
           workDays,
+          defaultPricingMode,
+          defaultConsultationModalities,
+          defaultMeetingUrl: defaultMeetingUrl.trim(),
         };
         await updateTenant(activeTenant.id, {
           settings: updatedSettings,
@@ -1064,6 +1078,104 @@ export const ConfiguracoesView: React.FC<ConfiguracoesViewProps> = ({ onTriggerT
                     );
                   })}
                 </div>
+              </div>
+
+              {/* Modelo de Venda no Agendamento Online: Preço Visível vs Sob Consulta / Avaliação */}
+              <div className="p-4 rounded-xl bg-purple-50/50 border border-purple-200/80 space-y-3">
+                <div>
+                  <h4 className="text-xs font-bold text-[#131b2e] flex items-center gap-1.5">
+                    <span className="material-symbols-outlined text-[#7c3aed] text-base">sell</span>
+                    Modelo de Venda no Agendamento Online (Padrão da Unidade)
+                  </h4>
+                  <p className="text-[11px] text-[#4a4455] mt-0.5">
+                    Escolha se seus serviços exibem o preço fixo ou se funcionam por consulta de avaliação/orçamento (você também pode personalizar individualmente em cada serviço).
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <button
+                    type="button"
+                    onClick={() => setDefaultPricingMode('fixed')}
+                    className={`p-3 rounded-xl border text-left transition-all cursor-pointer ${
+                      defaultPricingMode === 'fixed'
+                        ? 'bg-[#7c3aed] text-white border-[#7c3aed] shadow-xs'
+                        : 'bg-white text-[#131b2e] border-[#eaedff] hover:border-[#7c3aed]'
+                    }`}
+                  >
+                    <p className="text-xs font-bold">Preço Visível (Agendamento Direto)</p>
+                    <p className={`text-[11px] mt-0.5 ${defaultPricingMode === 'fixed' ? 'text-purple-100' : 'text-[#7b7487]'}`}>
+                      Ideal para barbearias e salões com tabela fixa de preços.
+                    </p>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setDefaultPricingMode('consultation')}
+                    className={`p-3 rounded-xl border text-left transition-all cursor-pointer ${
+                      defaultPricingMode === 'consultation'
+                        ? 'bg-[#7c3aed] text-white border-[#7c3aed] shadow-xs'
+                        : 'bg-white text-[#131b2e] border-[#eaedff] hover:border-[#7c3aed]'
+                    }`}
+                  >
+                    <p className="text-xs font-bold">Venda Consultiva (Sob Consulta / Avaliação)</p>
+                    <p className={`text-[11px] mt-0.5 ${defaultPricingMode === 'consultation' ? 'text-purple-100' : 'text-[#7b7487]'}`}>
+                      Oculta preços e agenda avaliação Presencial ou Online (Meet) para passar o orçamento.
+                    </p>
+                  </button>
+                </div>
+
+                {defaultPricingMode === 'consultation' && (
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2 border-t border-purple-200/60">
+                    <div>
+                      <span className="text-xs font-bold text-[#131b2e] block mb-1.5">
+                        Modalidades padrão aceitas:
+                      </span>
+                      <div className="flex flex-wrap gap-2">
+                        {(['presencial', 'online'] as BookingModality[]).map((mod) => {
+                          const active = defaultConsultationModalities.includes(mod);
+                          return (
+                            <button
+                              key={mod}
+                              type="button"
+                              onClick={() =>
+                                setDefaultConsultationModalities((prev) =>
+                                  prev.includes(mod)
+                                    ? prev.length > 1
+                                      ? prev.filter((m) => m !== mod)
+                                      : prev
+                                    : [...prev, mod]
+                                )
+                              }
+                              className={`px-3 py-1.5 rounded-lg text-xs font-bold border flex items-center gap-1.5 cursor-pointer ${
+                                active
+                                  ? 'bg-white text-[#630ed4] border-purple-300 shadow-2xs'
+                                  : 'bg-slate-100 text-slate-400 border-slate-200'
+                              }`}
+                            >
+                              <span className="material-symbols-outlined text-sm">
+                                {mod === 'online' ? 'videocam' : 'storefront'}
+                              </span>
+                              {mod === 'online' ? 'Online (Google Meet)' : 'Presencial'}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-[#131b2e] mb-1">
+                        Link Padrão da Sala Google Meet (Opcional)
+                      </label>
+                      <input
+                        type="url"
+                        value={defaultMeetingUrl}
+                        onChange={(e) => setDefaultMeetingUrl(e.target.value)}
+                        placeholder="https://meet.google.com/xxx-xxxx-xxx"
+                        className="w-full px-3.5 py-2 rounded-xl border border-[#eaedff] bg-white text-xs focus:outline-none focus:border-[#7c3aed]"
+                      />
+                    </div>
+                  </div>
+                )}
               </div>
             </>
           ) : (

@@ -37,6 +37,11 @@ export function mapDbTenantToAppTenant(row: any): Tenant {
       ...settings,
       allowSignalBooking: settings.allow_signal_booking ?? settings.allowSignalBooking ?? false,
       signalAmount: Number(settings.signal_amount ?? settings.signalAmount ?? 0),
+      defaultPricingMode: (settings.default_pricing_mode ?? settings.defaultPricingMode ?? 'fixed') as 'fixed' | 'consultation',
+      defaultConsultationModalities: Array.isArray(settings.default_consultation_modalities ?? settings.defaultConsultationModalities)
+        ? (settings.default_consultation_modalities ?? settings.defaultConsultationModalities)
+        : ['presencial', 'online'],
+      defaultMeetingUrl: settings.default_meeting_url ?? settings.defaultMeetingUrl ?? '',
       depositType: settings.deposit_type ?? settings.depositType ?? 'percentage',
       depositPercentage: Number(settings.deposit_percentage ?? settings.depositPercentage ?? 30),
       depositFixedAmount: Number(settings.deposit_fixed_amount ?? settings.depositFixedAmount ?? (isBarber ? 25 : 40)),
@@ -285,6 +290,9 @@ export async function updateTenantInSupabase(id: string, updates: Partial<Tenant
     ...(updates.settings || {}),
     allow_signal_booking: updates.settings.allowSignalBooking ?? existingSettings.allow_signal_booking ?? false,
     signal_amount: updates.settings.signalAmount ?? existingSettings.signal_amount ?? 0,
+    default_pricing_mode: updates.settings.defaultPricingMode ?? existingSettings.default_pricing_mode ?? 'fixed',
+    default_consultation_modalities: updates.settings.defaultConsultationModalities ?? existingSettings.default_consultation_modalities ?? ['presencial', 'online'],
+    default_meeting_url: updates.settings.defaultMeetingUrl ?? existingSettings.default_meeting_url ?? '',
     deposit_type: updates.settings.depositType ?? existingSettings.deposit_type ?? 'percentage',
     deposit_percentage: updates.settings.depositPercentage ?? existingSettings.deposit_percentage ?? 30,
     deposit_fixed_amount: updates.settings.depositFixedAmount ?? existingSettings.deposit_fixed_amount ?? 0,

@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { useParams } from 'react-router-dom';
-import { Appointment, ScreenType, ServiceItem, Professional, Client, Tenant, CustomForm } from '../types';
+import { Appointment, BookingModality, ScreenType, ServiceItem, Professional, Client, Tenant, CustomForm } from '../types';
 import { fetchServicesFromSupabase, fetchProfessionalsFromSupabase } from '../services/catalogService';
 import { fetchTenantBySlugFromSupabase } from '../services/tenantService';
 import { useTenant } from '../context/TenantContext';
@@ -282,8 +282,40 @@ export const PublicBookingView: React.FC<PublicBookingViewProps> = ({
   const [minAdvanceHours, setMinAdvanceHours] = useState(String(effectiveTenant?.settings?.minAdvanceHours ?? '2'));
   const [isSavingSettings, setIsSavingSettings] = useState(false);
   const [isDepositStepActive, setIsDepositStepActive] = useState(false);
+  const [selectedModality, setSelectedModality] = useState<BookingModality>('presencial');
 
-  // Cálculo Dinâmico do Sinal (respeita PIX/Sinal personalizado do profissional se configurado)
+  const isServiceConsultative = (srv?: ServiceItem | null): boolean => {
+    if (!srv) return false;
+    if (srv.pricingMode === 'consultation') return true;
+    if (srv.pricingMode === 'fixed') return false;
+    return effectiveTenant?.settings?.defaultPricingMode === 'consultation';
+  };
+
+  const getServiceModalities = (srv?: ServiceItem | null): BookingModality[] => {
+    if (srv?.consultationModalities && srv.consultationModalities.length > 0) {
+      return srv.consultationModalities;
+    }
+    if (
+      effectiveTenant?.settings?.defaultConsultationModalities &&
+      effectiveTenant.settings.defaultConsultationModalities.length > 0
+    ) {
+      return effectiveTenant.settings.defaultConsultationModalities;
+    }
+    return ['presencial', 'online'];
+  };
+
+  const isSelectedServiceConsultative = isServiceConsultative(selectedService);
+  const selectedServiceModalities = getServiceModalities(selectedService);
+
+  useEffect(() => {
+    if (isSelectedServiceConsultative && !selectedServiceModalities.includes(selectedModality)) {
+      setSelectedModality(selectedServiceModalities[0] || 'presencial');
+    } else if (!isSelectedServiceConsultative) {
+      setSelectedModality('presencial');
+    }
+  }, [selectedService?.id, isSelectedServiceConsultative]);
+
+  // Cálculo Dinâmico do Sinal (respeita PIX/Sinal personalizado do profissional e modo Sob Consulta)
   const customProfPix =
     selectedProf !== 'any' && selectedProf?.id
       ? effectiveTenant?.settings?.professionalPixSettings?.[selectedProf.id]
@@ -293,7 +325,9 @@ export const PublicBookingView: React.FC<PublicBookingViewProps> = ({
   const effectiveAllowSignal = hasCustomProfPix
     ? customProfPix?.allowSignalBooking ?? allowSignal
     : allowSignal;
-  const servicePrice = Number(selectedService?.price) || 0;
+  const servicePrice = isSelectedServiceConsultative
+    ? Number(selectedService?.consultationFee) || 0
+    : Number(selectedService?.price) || 0;
   const depositType = hasCustomProfPix ? 'percentage' : effectiveTenant?.settings?.depositType || 'percentage';
   const depositPercentage = hasCustomProfPix
     ? customProfPix?.depositPercentage ?? effectiveTenant?.settings?.depositPercentage ?? 30
@@ -786,6 +820,19 @@ export const PublicBookingView: React.FC<PublicBookingViewProps> = ({
         return;
       }
 
+      const resolvedMeetingUrl =
+        isSelectedServiceConsultative && selectedModality === 'online'
+          ? selectedService.onlineMeetingUrl || effectiveTenant?.settings?.defaultMeetingUrl || undefined
+          : undefined;
+
+      if (isSelectedServiceConsultative) {
+        const modalityTag =
+          selectedModality === 'online'
+            ? `[Avaliação · Online / Meet]${resolvedMeetingUrl ? ` Sala: ${resolvedMeetingUrl}` : ''}`
+            : '[Avaliação · Presencial]';
+        appointmentNotes = appointmentNotes ? `${modalityTag} — ${appointmentNotes}` : modalityTag;
+      }
+
       // Salva o agendamento no Supabase com validação atômica de concorrência (sem duplicar inserção)
       let savedAppointment: Appointment;
       try {
@@ -799,10 +846,13 @@ export const PublicBookingView: React.FC<PublicBookingViewProps> = ({
           professional: proName,
           date: selectedDayObj?.isoDate || selectedDate,
           time: selectedTime,
-          price: selectedService.price,
+          price: servicePrice,
           duration: selectedService.duration,
           status: 'AGENDADO',
           notes: appointmentNotes,
+          bookingModality: isSelectedServiceConsultative ? selectedModality : 'presencial',
+          meetingUrl: resolvedMeetingUrl,
+          isConsultation: isSelectedServiceConsultative,
         });
       } catch (aptErr: any) {
         if (aptErr?.message?.includes('HORARIO_INDISPONIVEL')) {
@@ -1422,9 +1472,15 @@ export const PublicBookingView: React.FC<PublicBookingViewProps> = ({
                                     {srv.duration}
                                   </span>
                                   <span>•</span>
-                                  <span className="font-bold text-[#7c3aed]">
-                                    R$ {srv.price.toFixed(2)}
-                                  </span>
+                                  {isServiceConsultative(srv) ? (
+                                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-purple-50 text-[#630ed4] border border-purple-200 text-[11px] font-bold">
+                                      Sob consulta {(srv.consultationFee || 0) > 0 ? `• Taxa R$ ${(srv.consultationFee || 0).toFixed(2)}` : '• Avaliação'}
+                                    </span>
+                                  ) : (
+                                    <span className="font-bold text-[#7c3aed]">
+                                      R$ {srv.price.toFixed(2)}
+                                    </span>
+                                  )}
                                   {(() => {
                                     const linkedCount = tenantForms.filter((f) => f.active && f.linkedServiceIds?.includes(srv.id)).length;
                                     if (linkedCount === 0) return null;
@@ -1449,6 +1505,61 @@ export const PublicBookingView: React.FC<PublicBookingViewProps> = ({
                           </div>
                         );
                       })}
+                    </div>
+                  )}
+
+                  {/* Escolha de Modalidade (Presencial ou Online / Google Meet) para Serviços Sob Consulta */}
+                  {isSelectedServiceConsultative && (
+                    <div className="p-4 rounded-2xl bg-purple-50/70 border border-purple-200 space-y-3">
+                      <div>
+                        <h4 className="text-xs font-bold text-[#131b2e] flex items-center gap-1.5">
+                          <span className="material-symbols-outlined text-[#7c3aed] text-base">event_available</span>
+                          Como você prefere fazer sua consulta de avaliação e orçamento?
+                        </h4>
+                        <p className="text-[11px] text-[#4a4455] mt-0.5">
+                          O orçamento personalizado será passado durante a avaliação com o especialista.
+                        </p>
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        {selectedServiceModalities.includes('presencial') && (
+                          <button
+                            type="button"
+                            onClick={() => setSelectedModality('presencial')}
+                            className={`p-3 rounded-xl border text-left transition-all cursor-pointer flex items-start gap-2.5 ${
+                              selectedModality === 'presencial'
+                                ? 'bg-[#7c3aed] text-white border-[#7c3aed] shadow-sm'
+                                : 'bg-white text-[#131b2e] border-purple-200 hover:border-[#7c3aed]'
+                            }`}
+                          >
+                            <span className="material-symbols-outlined text-lg shrink-0 mt-0.5">storefront</span>
+                            <div>
+                              <p className="text-xs font-bold">Presencial na Unidade</p>
+                              <p className={`text-[10px] mt-0.5 ${selectedModality === 'presencial' ? 'text-purple-100' : 'text-[#7b7487]'}`}>
+                                Avaliação pessoalmente com o profissional
+                              </p>
+                            </div>
+                          </button>
+                        )}
+                        {selectedServiceModalities.includes('online') && (
+                          <button
+                            type="button"
+                            onClick={() => setSelectedModality('online')}
+                            className={`p-3 rounded-xl border text-left transition-all cursor-pointer flex items-start gap-2.5 ${
+                              selectedModality === 'online'
+                                ? 'bg-emerald-600 text-white border-emerald-600 shadow-sm'
+                                : 'bg-white text-[#131b2e] border-emerald-200 hover:border-emerald-600'
+                            }`}
+                          >
+                            <span className="material-symbols-outlined text-lg shrink-0 mt-0.5">videocam</span>
+                            <div>
+                              <p className="text-xs font-bold">Online via Google Meet</p>
+                              <p className={`text-[10px] mt-0.5 ${selectedModality === 'online' ? 'text-emerald-100' : 'text-[#7b7487]'}`}>
+                                Videochamada rápida para avaliação e orçamento
+                              </p>
+                            </div>
+                          </button>
+                        )}
+                      </div>
                     </div>
                   )}
 
